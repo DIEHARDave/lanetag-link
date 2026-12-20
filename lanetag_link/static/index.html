@@ -72,6 +72,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
   <h1 id="device">LaneTag Link</h1>
   <span class="pill" id="spoolmanPill">Spoolman</span>
   <span class="pill" id="readerPill">Reader</span>
+  <span class="pill hidden" id="scalePill">Scale</span>
 </header>
 <nav>
   <button data-tab="scan" class="on">Scan</button>
@@ -263,6 +264,15 @@ function renderHeader() {
   pill.textContent = r.state === "connected" ? r.name : r.state === "closed" ? "No reader" : r.error || "Reader not answering";
   pill.title = r.error || "";
   pill.className = "pill " + (r.state === "connected" ? "ok" : "bad");
+  // The scale-only Bridge, when one is open or kept from last time.
+  const sr = rd.scale_reader || {state: "closed"}, sp2 = $("scalePill");
+  sp2.classList.toggle("hidden", sr.state === "closed");
+  const sc = sr.scale;
+  sp2.textContent = sr.state !== "connected" ? "Scale: " + (sr.error || "not answering") :
+    "Scale: " + (sc && sc.state === "connected" ? (sc.device || sc.source) + (sc.grams != null ? " · " + Math.round(sc.grams) + " g" : "")
+      : sc ? (sc.device || sc.source || "scale") + " " + (sc.state || "off") : sr.name);
+  sp2.title = sr.name + (sr.error ? " · " + sr.error : "");
+  sp2.className = "pill " + (sr.state === "connected" && sc && sc.state === "connected" ? "ok" : "bad") + (sr.state === "closed" ? " hidden" : "");
   const sp = $("spoolmanPill");
   sp.textContent = sm.url ? "Spoolman " + sm.url.replace(/^https?:\/\//, "") : "No Spoolman";
   sp.className = "pill " + (sm.url ? "ok" : "");
@@ -448,7 +458,7 @@ function accessChips(p) {
   else c.push(`<span class="chip bad" title="${esc(a.link_ip)} is not in trusted_clients">${a.api_key_ok === false ? "Link: API key refused" : "Link: not trusted"}</span>`);
   for (const [o, ok] of Object.entries(a.origins || {}))
     c.push(`<span class="chip ${ok ? "ok" : ok === false ? "bad" : "warn"}" title="${esc(o)}">${esc(o.replace(/^https?:\/\//, ""))}: ${ok ? "allowed" : ok === false ? "blocked" : "?"}</span>`);
-  if (a.state) c.push(`<span class="chip">${esc(a.state)}</span>`);
+  if (a.state) c.push(`<span class="chip">Last status: ${esc(a.state)}</span>`);
   return c.join("");
 }
 function renderPrinters() {

@@ -501,11 +501,61 @@ async def proxy(request: web.Request) -> web.StreamResponse:
     return await _proxy_to(request, _printer(request), request.match_info["path"])
 
 
+def _known_spoolman(app: web.Application, host: str, port: int) -> Optional[str]:
+    """The Spoolman at host:port, if Link knows it: its own (Printers >
+    Spoolman) or one a paired page shared (Pegboard's)."""
+    from urllib.parse import urlsplit
+    store = app[STORE]
+    for url in [store.config["spoolman"].get("url", "")] + store.config.get("spoolman_shared", []):
+        if not url:
+            continue
+        u = urlsplit(url)
+        if (u.hostname or "").lower() == host and (u.port or 7912) == port:
+            return url.rstrip("/")
+    return None
+
+
+async def _spoolman_to(request: web.Request, base: str, path: str) -> web.StreamResponse:
+    """A request to Spoolman's API (api/v1/...), answered as Spoolman answered.
+    Reads pass; changes only with the page's "spoolman" grant."""
+    if ".." in path.split("/"):
+        return _err(403, "no .. in paths")
+    page = request.get(PAGE)
+    if request.method != "GET":
+        if page is None:
+            return _err(403, f"Link doesn't pass {request.method} {path} on")
+        if "spoolman" not in page.get("grants", []):
+            return _err(403, f"{page['name']} may not change spools and filaments in Spoolman through LaneTag Link "
+                             "yet: allow it on LaneTag Link's page, Settings > Web pages that use Link")
+    query = [(k, v) for k, v in request.query.items() if k != "token"]
+    url = f"{base}/{path}" + ("?" + urlencode(query) if query else "")
+    headers: Dict[str, str] = {}
+    kw: Dict[str, Any] = {}
+    if request.method != "GET":
+        if request.headers.get("Content-Type"):
+            headers["Content-Type"] = request.headers["Content-Type"]
+        kw["data"] = request.content
+    try:
+        async with request.app[SESSION].request(request.method, url, headers=headers, **kw,
+                                                timeout=aiohttp.ClientTimeout(total=60, connect=3)) as r:
+            body = await r.read()
+            return web.Response(body=body, status=r.status,
+                                content_type=(r.content_type or "application/octet-stream"), charset=r.charset)
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+        return _err(502, f"no answer from Spoolman at {base}: {e.__class__.__name__}")
+
+
 async def proxy_via(request: web.Request) -> web.StreamResponse:
     """GET/POST/DELETE /api/via/{host}/{port}/{path}: the same, by the printer's address,
     for tools that know printers by their Moonraker URL. The printer must be
     on Link's list (Pegboard shares its list: /api/printers/share)."""
     host, port = request.match_info["host"].lower(), int(request.match_info["port"])
+    path = request.match_info["path"].strip("/")
+    if path.startswith("api/v1/"):
+        base = _known_spoolman(request.app, host, port)
+        if base is None:
+            return _err(404, f"{host}:{port} is not a Spoolman LaneTag Link knows (Pegboard shares its own)")
+        return await _spoolman_to(request, base, path)
     for p in request.app[STORE].printers:
         if p.get("host", "").lower() == host and int(p.get("moonraker_port") or 7125) == port:
             return await _proxy_to(request, p, request.match_info["path"])
@@ -533,7 +583,17 @@ async def share_printers(request: web.Request) -> web.Response:
                                   "moonraker_port": port, "kind": "moonraker"})
         have.add((host, port))
         added.append(store.public_printer(p))
-    return web.json_response({"added": added})
+    # Pegboard's Spoolman ("workshop.spoolman"), so the tools reach it through Link too.
+    sm_url = str(data.get("spoolman") or "").strip()
+    if sm_url:
+        try:
+            sm_url = sm.clean_url(sm_url)
+        except sm.SpoolmanError:
+            sm_url = ""
+    if sm_url and sm_url not in store.config.setdefault("spoolman_shared", []):
+        store.config["spoolman_shared"] = (store.config["spoolman_shared"] + [sm_url])[-4:]
+        store.save()
+    return web.json_response({"added": added, "spoolman": sm_url})
 
 
 # --- LaneTag Stations -----------------------------------------------------------
@@ -846,6 +906,8 @@ def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool =
     r.add_get("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
     r.add_post("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
     r.add_delete("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
+    r.add_patch("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
+    r.add_put("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
     r.add_post("/api/pages/paired/{page}/grants", pages_grants)
     r.add_post("/api/printers/share", share_printers)
     r.add_get("/api/stations", stations_list)

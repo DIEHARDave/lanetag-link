@@ -97,7 +97,7 @@ def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_h
             if request.method == "OPTIONS":
                 # CORS preflight, and Chrome's Private/Local Network Access one.
                 r = web.Response(status=204)
-                r.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE"
+                r.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, PUT, DELETE"
                 r.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
                 r.headers["Access-Control-Max-Age"] = "600"
                 if request.headers.get("Access-Control-Request-Private-Network") == "true":

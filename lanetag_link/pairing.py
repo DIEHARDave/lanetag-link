@@ -38,6 +38,8 @@ PAGE_ROUTES = {
     ("GET", "/api/printers/{pid}/moonraker/{path}"),
     ("GET", "/api/via/{host}/{port}/{path}"),
     ("POST", "/api/via/{host}/{port}/{path}"),
+    ("PATCH", "/api/via/{host}/{port}/{path}"),
+    ("PUT", "/api/via/{host}/{port}/{path}"),
     ("DELETE", "/api/via/{host}/{port}/{path}"),
     ("POST", "/api/printers/share"),
     ("POST", "/api/target"),
@@ -56,6 +58,7 @@ GRANTS = {
     "files": "Change files on printers (plugin installs, layouts)",
     "printer": "Send G-code and control prints",
     "system": "Restart and update printer software and plugins",
+    "spoolman": "Change spools and filaments in Spoolman",
 }
 WRITE_RULES = [
     ("POST", r"server/files/(upload|directory|move|copy)", "files"),

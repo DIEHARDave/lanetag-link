@@ -71,7 +71,9 @@ The Workshop tools (PrintWarden Lite, Printer Plugins Manager, HelixScreen
 Layout Editor, Spool Rack) use Link when the browser can't reach a printer
 (its `cors_domains` doesn't list the page): reads are tried again through
 Link; changes go through Link only for printers known to need it, never as
-a second try.
+a second try. The same for Spoolman (the one in Pegboard's Printers…, which
+Pegboard shares with Link): reads through Link always, changes to spools and
+filaments with the **Change spools and filaments in Spoolman** box.
 
 With Spoolman set, Link looks each scan's spool up (the spool the tag
 names, else the one its UID is bound to) and sends the weight on the scale

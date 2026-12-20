@@ -205,7 +205,7 @@ async def test_writes_need_the_pages_grant(client):
         assert r.status == 403 and "allow it on LaneTag Link's page" in (await r.json())["error"]
         assert seen == []
         pages = await (await client.get("/api/pages", headers=HOST)).json()
-        assert set(pages["grants"]) == {"files", "printer", "system"}
+        assert set(pages["grants"]) == {"files", "printer", "system", "spoolman"}
         pid = pages["paired"][0]["id"]
         r = await client.post(f"/api/pages/paired/{pid}/grants", headers=HOST, json={"grants": ["files", "bogus"]})
         assert (await r.json())["paired"][0]["grants"] == ["files"]
@@ -297,3 +297,44 @@ async def test_headless_by_default_inside_another_server(tmp_path):
 
 async def test_readers_on_by_default_on_a_desktop(client):
     assert (await (await client.get("/api/status", headers=HOST)).json())["readers"] is True
+
+
+async def test_spoolman_through_link(client):
+    seen = []
+
+    async def spoolman(request):
+        body = await request.read()
+        seen.append((request.method, request.path_qs, body))
+        return web.json_response({"id": 27, "remaining_weight": 500})
+
+    fake = web.Application()
+    fake.router.add_route("*", "/{tail:.*}", spoolman)
+    server = TestServer(fake)
+    await server.start_server()
+    try:
+        _, got = await pair(client)
+        auth = {**FROM_PEG, "Authorization": "Bearer " + got["token"]}
+        via = f"/api/via/127.0.0.1/{server.port}"
+        r = await client.get(via + "/api/v1/spool/27", headers=auth)
+        assert r.status == 404  # a Spoolman Link doesn't know
+        r = await client.post("/api/printers/share", headers=auth,
+                              json={"printers": [], "spoolman": f"127.0.0.1:{server.port}"})
+        assert (await r.json())["spoolman"] == f"http://127.0.0.1:{server.port}"
+        r = await client.get(via + "/api/v1/spool/27?allow_archived=false", headers=auth)
+        assert r.status == 200 and (await r.json())["id"] == 27
+        assert seen[-1][:2] == ("GET", "/api/v1/spool/27?allow_archived=false")
+        r = await client.patch(via + "/api/v1/spool/27", headers=auth, json={"location": "Shelf A"})
+        assert r.status == 403 and "allow it on LaneTag Link's page" in (await r.json())["error"]
+        assert len(seen) == 1
+        pages = await (await client.get("/api/pages", headers=HOST)).json()
+        await client.post(f"/api/pages/paired/{pages['paired'][0]['id']}/grants", headers=HOST, json={"grants": ["spoolman"]})
+        r = await client.patch(via + "/api/v1/spool/27", headers=auth, json={"location": "Shelf A"})
+        assert r.status == 200 and seen[-1][0] == "PATCH" and b"Shelf A" in seen[-1][2]
+        r = await client.put(via + "/api/v1/spool/27/measure", headers=auth, json={"weight": 700})
+        assert r.status == 200 and seen[-1][:2] == ("PUT", "/api/v1/spool/27/measure")
+        r = await client.delete(via + "/api/v1/spool/27", headers=auth)
+        assert r.status == 200 and seen[-1][0] == "DELETE"
+        r = await client.get(via + "/api/v1/../../etc/passwd", headers=auth)
+        assert r.status in (403, 404)
+    finally:
+        await server.close()

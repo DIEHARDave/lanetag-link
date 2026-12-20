@@ -117,6 +117,12 @@ class Store:
         self.config.setdefault("reader", {})
         # Where scans go: a printer id ("" = nowhere) and a fixed slot (0 = prompt).
         self.config.setdefault("target", {"printer": "", "slot": 0})
+        # A second LaneTag Bridge for its scale only, like "reader".
+        self.config.setdefault("scale", {})
+        # Spoolman Link talks to directly ("" = none), and when the weight on
+        # the scale goes to the last scanned spool (lanetag-klipper's ScaleSync).
+        self.config.setdefault("spoolman", {"url": ""})
+        self.config.setdefault("scale_send", {"auto_send": True, "min_weight": 50, "window": 120})
 
     def save(self) -> None:
         _write_json(self.config_path, self.config)

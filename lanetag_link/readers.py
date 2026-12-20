@@ -66,12 +66,15 @@ def match_port(saved: Dict[str, Any], ports: List[Dict[str, Any]]) -> Optional[s
 
 class ReaderService:
     """One open reader. on_tag(tag, reader_name) and on_change() are called
-    on the event loop."""
+    on the event loop. role "scale": a LaneTag Bridge used for its scale
+    only (a second Bridge next to the tag reader); it is never polled for
+    tags."""
 
     def __init__(self, loop: asyncio.AbstractEventLoop,
                  on_tag: Callable[[Tag, str], None], on_change: Callable[[], None],
                  settings: Optional[Dict[str, Any]] = None,
-                 opener: Callable[..., Any] = Pn532Reader):
+                 opener: Callable[..., Any] = Pn532Reader, role: str = "reader"):
+        self.role = role
         self.loop = loop
         self.on_tag = on_tag
         self.on_change = on_change
@@ -154,11 +157,18 @@ class ReaderService:
                     self._set(state="reconnecting", error=str(e))
                     stop.wait(RETRY_INTERVAL)
                     continue
-                self._set(state="connected", error="", name=reader.describe(),
-                          bridge=getattr(reader, "bridge", None))
+                bridge = getattr(reader, "bridge", None)
+                if self.role == "scale" and not (bridge and bridge.get("protocol", 0) >= 2):
+                    reader.close()
+                    reader = None
+                    self._set(state="reconnecting", bridge=None,
+                              error="not a LaneTag Bridge with a scale (firmware 0.2.0 or later)")
+                    stop.wait(RETRY_INTERVAL)
+                    continue
+                self._set(state="connected", error="", name=reader.describe(), bridge=bridge)
             try:
                 self._run_commands(reader)
-                tag = reader.poll()
+                tag = reader.poll() if self.role == "reader" else None
                 if tag is not None:
                     self._emit(self.on_tag, tag, reader.describe())
                 now = time.monotonic()

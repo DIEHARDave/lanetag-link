@@ -16,6 +16,8 @@ from typing import Any, Callable, Dict, List, Optional
 import aiohttp
 
 from .moonraker import Moonraker, MoonrakerError
+from .spoolman import Spoolman, SpoolmanError, spool_summary
+from .vendor.lanetag.scale import ScaleSync
 from .vendor.lanetag import decoders
 from .vendor.lanetag.tag import KIND_MIFARE_CLASSIC, KIND_TYPE4, KIND_TYPE5, Tag
 
@@ -100,6 +102,18 @@ class PrinterPlugin:
         return (((r or {}).get("status") or {}).get(name) or {}).get("remote") or {}
 
 
+class _Ref:
+    """What lanetag-klipper's ScaleSync wants of a scan."""
+
+    def __init__(self, t: float):
+        self.time = t
+        self.can_weigh = False
+        self.spoolman_note = ""
+
+
+DEFAULT_SCALE = {"auto_send": True, "min_weight": 50, "window": 120}
+
+
 class ScanHub:
     """The last scans, the printer they go to, and listeners for /api/events."""
 
@@ -113,6 +127,25 @@ class ScanHub:
         self._ids = itertools.count(1)
         self._listeners: List[asyncio.Queue] = []
         self._tasks: set = set()
+        self.spoolman: Optional[Spoolman] = None
+        self._refs: Dict[int, _Ref] = {}
+        self._weighing = False
+        self.configure_scale(DEFAULT_SCALE)
+
+    def configure_scale(self, opts: Dict[str, Any]) -> None:
+        o = dict(DEFAULT_SCALE, **(opts or {}))
+        status = getattr(getattr(self, "sync", None), "status", None)
+        self.sync = ScaleSync(auto_send=bool(o["auto_send"]), min_weight=int(o["min_weight"]),
+                              window=float(o["window"]))
+        self.sync.update(status)
+
+    def set_spoolman(self, url: str) -> None:
+        self.spoolman = Spoolman(self.session, url) if url else None
+
+    def _task(self, coro) -> None:
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     # --- events --------------------------------------------------------------
 
@@ -136,16 +169,99 @@ class ScanHub:
 
     def on_tag(self, tag: Tag, reader: str) -> Dict[str, Any]:
         entry = summarize(tag, self.settings)
-        entry.update(id=next(self._ids), time=time.time(), reader=reader, sent=None)
+        entry.update(id=next(self._ids), time=time.time(), reader=reader, sent=None,
+                     spool=None, spoolman_note="", weight=None)
+        self._refs[entry["id"]] = _Ref(entry["time"])
         self.scans.insert(0, entry)
+        for old in self.scans[HISTORY:]:
+            self._refs.pop(old["id"], None)
         del self.scans[HISTORY:]
         self.publish("scan", entry)
-        if self.target.get("printer") and not tag.incomplete and tag.kind in SENDABLE_KINDS:
+        if tag.incomplete:
+            return entry
+        if self.spoolman is not None:
+            self._task(self.find_spool(entry))
+        if self.target.get("printer") and tag.kind in SENDABLE_KINDS:
             body = tag_to_json(tag, reader, self.target.get("slot") or None)
-            task = asyncio.ensure_future(self.send(entry, self.target["printer"], body))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._task(self.send(entry, self.target["printer"], body))
         return entry
+
+    # --- Spoolman and the scale ------------------------------------------------
+
+    async def find_spool(self, entry: Dict[str, Any], spool_id: Any = None) -> None:
+        """The scan's Spoolman spool: the one the tag names, else the one its
+        UID is bound to (card_uids, nfc_id or Spoolman's tag list)."""
+        sm = self.spoolman
+        if sm is None or entry.get("spool"):
+            return
+        spool_id = spool_id or (entry.get("filament") or {}).get("spool_id")
+        try:
+            spool = await sm.get_spool(spool_id) if spool_id else await sm.find_spool_by_uid(entry["uid"])
+        except SpoolmanError as e:
+            entry["spoolman_note"] = str(e)
+            spool = None
+        else:
+            if spool is None:
+                entry["spoolman_note"] = "not in Spoolman"
+        ref = self._refs.get(entry["id"])
+        if spool is not None:
+            entry["spool"] = spool_summary(spool)
+            entry["spoolman_note"] = ""
+            if ref is not None:
+                ref.can_weigh = True
+        if ref is not None:
+            ref.spoolman_note = entry["spoolman_note"]
+        self.publish("scan", entry)
+        self.check_scale()
+
+    def on_scale(self, status: Optional[Dict[str, Any]]) -> None:
+        """A new scale status from the reader thread."""
+        self.sync.update(status)
+        self.check_scale()
+
+    def scale_summary(self) -> Optional[Dict[str, Any]]:
+        return self.sync.summary()
+
+    def check_scale(self) -> None:
+        if self._weighing or not self.scans or self.spoolman is None:
+            return
+        entry = self.scans[0]
+        ref = self._refs.get(entry["id"])
+        grams = self.sync.due(ref) if ref is not None else None
+        if grams is not None:
+            self._task(self.send_weight(entry, grams))
+
+    async def weigh(self, scan_id: int) -> Dict[str, Any]:
+        """Send the weight on the pan for a scan now (the page's button)."""
+        entry = next((e for e in self.scans if e["id"] == scan_id), None)
+        if entry is None:
+            raise LookupError("that scan is gone")
+        if self.spoolman is None:
+            raise ValueError("set up Spoolman first")
+        grams, why = self.sync.manual(self._refs.get(scan_id))
+        if grams is None:
+            raise ValueError(why)
+        await self.send_weight(entry, grams)
+        return entry
+
+    async def send_weight(self, entry: Dict[str, Any], grams: int) -> None:
+        self._weighing = True
+        ref = self._refs.get(entry["id"])
+        spool_id = (entry.get("spool") or {}).get("id")
+        try:
+            spool = await self.spoolman.measure(spool_id, grams)
+            entry["spool"] = spool_summary(spool)
+            left = entry["spool"].get("remaining_weight")
+            msg = f"{grams} g on the scale" + (f": {left} g of filament left" if left is not None else "")
+            ok = True
+        except SpoolmanError as e:
+            msg, ok = str(e), False
+        finally:
+            self._weighing = False
+        if ref is not None:
+            self.sync.record(ref, grams, ok, msg, spool_id)
+        entry["weight"] = {"grams": grams, "ok": ok, "message": msg, "time": time.time()}
+        self.publish("scan", entry)
 
     async def send(self, entry: Dict[str, Any], printer_id: str, body: Dict[str, Any]) -> None:
         sent: Dict[str, Any] = {"printer": printer_id, "state": "sending", "outcome": "", "message": ""}
@@ -166,6 +282,11 @@ class ScanHub:
                             message=remote.get("message") or remote.get("error") or "",
                             spoolman=remote.get("spoolman") or "", scan=remote.get("scan"),
                             slot=remote.get("slot"))
+                # The printer may know the spool when Link did not (it can
+                # match by filament too): weigh that one.
+                printer_spool = (remote.get("scan") or {}).get("spool_id")
+                if printer_spool and not entry.get("spool") and self.spoolman is not None:
+                    self._task(self.find_spool(entry, printer_spool))
         except KeyError:
             sent.update(state="failed", message="that printer is no longer on Link's list")
         except MoonrakerError as e:

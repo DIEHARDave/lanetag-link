@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copy the parts of lanetag-klipper that Link uses (tags, the PN532 reader,
-# the decoders and the remote scan format) into lanetag_link/vendor/lanetag.
+# the decoders, the remote scan format, the scale rules and Spoolman helpers) into lanetag_link/vendor/lanetag.
 #
 #   tools/sync-lanetag.sh [path to lanetag-klipper]
 #
@@ -21,6 +21,8 @@ FILES="
 __init__.py
 tag.py
 remote.py
+scale.py
+spoolman.py
 readers/base.py
 readers/pn532.py
 decoders/__init__.py

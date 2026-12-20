@@ -40,7 +40,19 @@ in your user's app settings folder (shown on the page).
 USB serial port. **Find reader** tries the ports whose USB chip a reader
 may use, LaneTag Bridges first; nothing else is opened unless you pick it.
 Link reopens the same reader at its next start, wherever it is plugged in.
-A Bridge with a scale shows the weight, with **Tare** and **Calibrate**.
+A Bridge with a scale shows the weight, with **Tare** (and **Calibrate**
+for an HX711 load cell). To scan with one reader and weigh with another
+Bridge, open the second one under **Scale**.
+
+**Spoolman** (under Find printers): **Find Spoolman** asks each printer
+which Spoolman its Moonraker uses and fills in the most used one; you can
+also type the address. With Spoolman set, Link looks each scan's spool up
+(the spool the tag names, else the one its UID is bound to) and sends the
+weight on the scale to it, by lanetag-klipper's rules: the first settled
+weight of 50 g or more within 2 minutes of the scan, again when it changes,
+and never a spool still on the pan from the last one. **Send weight** on a
+scan sends it by hand. Spoolman takes the empty spool's weight off, so set
+it on the spool or filament in Spoolman.
 
 **Scans** shows each tag as Link decodes it. Pick a printer under **Send
 to** and each scan goes there as a raw read, the way LaneTag Station Wi-Fi

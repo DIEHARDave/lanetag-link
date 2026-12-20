@@ -55,10 +55,16 @@
     </div>
   </div>
   <div class="row"><span id="readerState"></span><span class="muted" id="readerMsg"></span></div>
+  <div class="row" style="justify-content:space-between;margin-top:14px">
+    <div><b>Scale</b> <span class="muted">A Bridge with a scale as the reader above weighs too. A second Bridge for its scale only goes here.</span></div>
+    <div class="row"><select id="scalePortSel"></select><button id="scaleOpenBtn">Open</button><button id="scaleCloseBtn" hidden>Close</button></div>
+  </div>
+  <div class="row"><span id="scaleState"></span><span class="muted" id="scaleMsg"></span></div>
   <div id="scaleBox" class="row" style="margin-top:8px" hidden>
     <span class="weight" id="grams"></span><span class="muted" id="scaleInfo"></span>
     <button id="tareBtn">Tare</button><button id="calBtn">Calibrate…</button>
   </div>
+  <p class="muted" id="lastWeight" hidden></p>
 </section>
 
 <section>
@@ -88,6 +94,25 @@
   </div>
   <p class="muted" id="findInfo"></p>
   <table id="foundTable" hidden><thead><tr><th>Name</th><th>Address</th><th>Type</th><th>Notes</th><th></th></tr></thead><tbody id="found"></tbody></table>
+  <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+    <div class="row" style="justify-content:space-between">
+      <div><b>Spoolman</b> <span class="muted">Link looks scanned tags up here and sends spool weights from the scale.</span></div>
+      <button id="findSpoolman">Find Spoolman</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="spoolmanUrl" list="spoolmanList" placeholder="http://192.168.1.206:7912" style="min-width:280px">
+      <datalist id="spoolmanList"></datalist>
+      <button class="primary" id="saveSpoolman">Use this Spoolman</button>
+      <span class="muted" id="spoolmanMsg"></span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="autoSend"><span>Send the weight on the scale to the last scanned spool on its own</span></label>
+      <label style="display:flex;gap:6px;align-items:center"><span>within</span><input type="number" id="window" min="10" max="3600" style="width:80px"><span>s of the scan, from</span>
+        <input type="number" id="minWeight" min="0" max="5000" style="width:80px"><span>g</span></label>
+      <button id="saveScaleSend">Save</button>
+    </div>
+    <p class="muted" id="spoolmanFound"></p>
+  </div>
 </section>
 
 <section>
@@ -329,16 +354,27 @@ $("#saveSettings").onclick = async () => {
 // --- reader ---
 const READER_STATE = { closed: ["", "No reader open"], opening: ["warn", "Opening…"], connected: ["ok", "Connected"], reconnecting: ["bad", "Not answering, retrying"] };
 let reader = { ports: [], reader: { state: "closed" }, target: { printer: "", slot: 0 } };
-function renderReader() {
-  const r = reader.reader, sel = $("#portSel"), cur = sel.value;
+function portOptions(sel, current) {
+  const cur = sel.value;
   sel.replaceChildren(...reader.ports.map(p => el("option", { value: p.path }, p.path + (p.product ? " · " + p.product : "") + (p.bridge ? " (LaneTag Bridge)" : ""))));
   if (!reader.ports.length) sel.append(el("option", { value: "" }, "No USB serial ports"));
-  sel.value = r.path || cur || (reader.ports.find(p => p.bridge) || reader.ports[0] || {}).path || "";
+  sel.value = current || cur || (reader.ports.find(p => p.bridge) || reader.ports[0] || {}).path || "";
+}
+function stateChip(box, msg, r) {
   const [cls, text] = READER_STATE[r.state] || ["", r.state];
-  $("#readerState").replaceChildren(el("span", { class: "chip " + cls }, text));
-  $("#readerMsg").textContent = r.state === "connected" ? r.name : r.error || "";
+  box.replaceChildren(el("span", { class: "chip " + cls }, text));
+  msg.textContent = r.state === "connected" ? r.name : r.error || "";
+}
+function renderReader() {
+  const r = reader.reader, sr = reader.scale_reader || { state: "closed" };
+  portOptions($("#portSel"), r.path); portOptions($("#scalePortSel"), sr.path);
+  stateChip($("#readerState"), $("#readerMsg"), r);
   $("#closeReader").hidden = r.state === "closed";
-  const sc = r.scale;
+  stateChip($("#scaleState"), $("#scaleMsg"), sr);
+  if (sr.state === "closed") $("#scaleState").replaceChildren(el("span", { class: "chip" }, "No scale-only Bridge"));
+  $("#scaleCloseBtn").hidden = sr.state === "closed";
+  // The scale whose weights count: the scale-only Bridge when open, else the reader's own.
+  const sc = sr.state !== "closed" ? sr.scale : r.scale;
   $("#scaleBox").hidden = !sc;
   if (sc) {
     $("#grams").textContent = sc.grams != null ? Math.round(sc.grams) + " g" : "–";
@@ -348,6 +384,9 @@ function renderReader() {
     $("#tareBtn").hidden = !sc.can_tare;
     $("#calBtn").hidden = sc.source !== "hx711";
   }
+  const sent = reader.weigh && reader.weigh.sent;
+  $("#lastWeight").hidden = !sent;
+  if (sent) $("#lastWeight").textContent = "Last weight sent: " + sent.message;
 }
 async function loadReader() { reader = await api("/api/readers"); renderReader(); renderTarget(); }
 async function readerCall(path, body) {
@@ -356,6 +395,8 @@ async function readerCall(path, body) {
 }
 $("#openBtn").onclick = () => $("#portSel").value && readerCall("/api/readers", { path: $("#portSel").value });
 $("#closeReader").onclick = () => readerCall("/api/readers", { path: "" });
+$("#scaleOpenBtn").onclick = () => $("#scalePortSel").value && readerCall("/api/scale/port", { path: $("#scalePortSel").value });
+$("#scaleCloseBtn").onclick = () => readerCall("/api/scale/port", { path: "" });
 $("#findReader").onclick = () => readerCall("/api/readers/find", {});
 $("#tareBtn").onclick = async () => { try { await api("/api/scale", { tare: true }); } catch (e) { alert(e.message); } };
 $("#calBtn").onclick = async () => {
@@ -411,8 +452,19 @@ function scanRow(s) {
       box.append(slots);
     }
   }
+  if (s.spool) {
+    const sp = s.spool;
+    box.append(el("div", { class: "row", style: "margin-top:4px" }, el("span", { class: "chip ok" }, "Spoolman #" + sp.id),
+      el("span", { class: "muted" }, sp.title + (sp.remaining_weight != null ? ` · ${sp.remaining_weight} g left` : "")),
+      el("button", { onclick: () => weighNow(s) }, "Send weight")));
+  } else if (s.spoolman_note) box.append(el("div", { class: "muted", style: "margin-top:4px" }, "Spoolman: " + s.spoolman_note));
+  if (s.weight) box.append(el("div", { class: "row", style: "margin-top:4px" }, el("span", { class: "chip " + (s.weight.ok ? "ok" : "bad") }, s.weight.ok ? "Weighed" : "Weight not sent"),
+    el("span", { class: "muted" }, s.weight.message)));
   const sw = el("span", { class: "swatch", style: f.color ? `background:#${f.color}` : "" });
   return el("div", { class: "scan" }, sw, box, el("span", { class: "muted" }, new Date(s.time * 1000).toLocaleTimeString()));
+}
+async function weighNow(s) {
+  try { await api(`/api/scans/${s.id}/weigh`, {}); } catch (e) { alert(e.message); }
 }
 function renderScans() { $("#scans").replaceChildren(...(scans.length ? scans.map(scanRow) : [el("p", { class: "muted" }, "Hold a tag to the reader.")])); }
 async function assign(s, slot) {
@@ -430,11 +482,46 @@ function listen() {
   es.addEventListener("scan", (ev) => { const s = JSON.parse(ev.data); const i = scans.findIndex(x => x.id === s.id);
     if (i >= 0) scans[i] = s; else scans.unshift(s); scans = scans.slice(0, 20); renderScans(); });
   es.addEventListener("reader", (ev) => { reader.reader = JSON.parse(ev.data); renderReader(); });
-  es.onerror = () => { es.close(); setTimeout(() => { loadReader(); loadScans(); listen(); }, 3000); };
+  es.addEventListener("scale", (ev) => { reader.scale_reader = JSON.parse(ev.data); renderReader(); });
+  es.addEventListener("weigh", (ev) => { reader.weigh = JSON.parse(ev.data); renderReader(); });
+  es.onerror = () => { es.close(); setTimeout(() => { loadReader(); loadScans(); listen(); loadSpoolman(); }, 3000); };
 }
 
+// --- spoolman ---
+function renderSpoolman(v) {
+  if (v.url !== undefined && document.activeElement !== $("#spoolmanUrl")) $("#spoolmanUrl").value = v.url;
+  if (v.scale) { $("#autoSend").checked = v.scale.auto_send; $("#window").value = v.scale.window; $("#minWeight").value = v.scale.min_weight; }
+}
+async function loadSpoolman() {
+  const v = await api("/api/spoolman"); renderSpoolman(v);
+  $("#spoolmanMsg").textContent = v.url ? "" : "Not set up: tags are only decoded, nothing is weighed.";
+  if (!v.url) findSpoolman(true);
+}
+async function findSpoolman(quiet) {
+  $("#spoolmanFound").textContent = "Asking the printers which Spoolman they use…";
+  try {
+    const r = await api("/api/spoolman/candidates");
+    $("#spoolmanList").replaceChildren(...r.candidates.map(c => el("option", { value: c.url }, c.sources.join(", "))));
+    if (!r.candidates.length) { $("#spoolmanFound").textContent = quiet ? "" : "None of the printers has a Spoolman set up, and none was found on the network: enter its address."; return; }
+    $("#spoolmanFound").textContent = r.candidates.map(c => `${c.url} (${c.sources.join(", ")})`).join("; ");
+    if (!$("#spoolmanUrl").value) $("#spoolmanUrl").value = r.candidates[0].url;
+  } catch (e) { $("#spoolmanFound").textContent = e.message; }
+}
+$("#findSpoolman").onclick = () => findSpoolman(false);
+$("#saveSpoolman").onclick = async () => {
+  $("#spoolmanMsg").textContent = "Checking…";
+  try { const v = await api("/api/spoolman", { url: $("#spoolmanUrl").value }); renderSpoolman(v);
+    $("#spoolmanMsg").textContent = v.url ? `Spoolman ${v.version} at ${v.url}` : "Spoolman turned off."; }
+  catch (e) { $("#spoolmanMsg").textContent = e.message; }
+};
+$("#saveScaleSend").onclick = async () => {
+  try { renderSpoolman(await api("/api/spoolman", { auto_send: $("#autoSend").checked, window: Number($("#window").value), min_weight: Number($("#minWeight").value) }));
+    $("#spoolmanMsg").textContent = "Saved."; }
+  catch (e) { $("#spoolmanMsg").textContent = e.message; }
+};
+
 loadStatus(); loadPrinters().then(() => { state.printers.filter(p => p.kind === "moonraker").forEach(p => checkOne(p.id)); loadReader(); }); poll();
-loadScans(); listen();
+loadScans(); listen(); loadSpoolman();
 </script>
 </body>
 </html>

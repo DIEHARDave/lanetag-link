@@ -276,12 +276,20 @@ Link without a certificate on Link. Test it before relying on it.
   optional fixed slot; Link polls the object's `remote` for the outcome and
   offers the slot picker for `prompt`. `/api/events` (server-sent events)
   pushes scans and reader state to the page.
-- Bridge scale: weight, tare and calibrate through the reader thread.
+- Bridge scale: weight, tare and calibrate through the reader thread; a
+  second Bridge can be opened for its scale only (role "scale", never polled
+  for tags).
+- Spoolman, direct (not through a printer's proxy): Find Spoolman collects
+  each printer's `[spoolman] server` plus discovered servers. Scans are
+  looked up by spool id or UID (vendored `spoolman.py` helpers) and weights
+  sent with `PUT /spool/{id}/measure` by the vendored `ScaleSync` rules.
+  Lookup tested against the real Spoolman; sending a weight only against a
+  fake one so far.
 - Tested: the scan body round-trips through lanetag-klipper's own
   `tag_from_json`; a synthetic OpenSpool tag sent to the C5 opened the slot
   prompt with the same decode, and cancel closed it. **Not yet tested with a
   real reader** (the Mac's FTDI port is not a PN532).
-- Not yet: writing tags, PC/SC, BLE scales, Spoolman-only targets, the
+- Not yet: writing tags, PC/SC, BLE scales read by the PC itself, the
   Station's other methods.
 
 ## Printer access (built, v0.1 work)

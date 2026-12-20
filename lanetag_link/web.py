@@ -6,7 +6,7 @@ import asyncio
 import ipaddress
 import json
 from importlib import resources
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import aiohttp
 from aiohttp import web
@@ -15,6 +15,7 @@ from . import __version__, access, readers
 from .discovery import Discovery
 from .moonraker import Moonraker, MoonrakerError
 from .scans import PrinterPlugin, ScanHub
+from . import spoolman as sm
 from .security import make_middleware
 from .store import Store
 
@@ -22,6 +23,7 @@ STORE = web.AppKey("store", Store)
 SESSION = web.AppKey("session", aiohttp.ClientSession)
 DISCOVERY = web.AppKey("discovery", Discovery)
 READER = web.AppKey("reader", readers.ReaderService)
+SCALE = web.AppKey("scale", readers.ReaderService)
 SCANS = web.AppKey("scans", ScanHub)
 
 
@@ -173,40 +175,72 @@ async def reader_status(request: web.Request) -> web.Response:
     store = request.app[STORE]
     ports = await asyncio.to_thread(readers.list_serial_ports)
     return web.json_response({"ports": ports, "reader": request.app[READER].snapshot(),
-                              "saved": store.config["reader"], "target": store.config["target"]})
+                              "scale_reader": request.app[SCALE].snapshot(),
+                              "weigh": request.app[SCANS].scale_summary(),
+                              "saved": store.config["reader"], "scale_saved": store.config["scale"],
+                              "target": store.config["target"]})
 
 
-async def reader_open(request: web.Request) -> web.Response:
+def _port_info(port: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: port[k] for k in ("path", "vid", "pid", "serial", "product")}
+
+
+async def _open_port(request: web.Request, key: str, service: readers.ReaderService,
+                     other: readers.ReaderService) -> web.Response:
     """{"path": "..."} opens that port and keeps it; {"path": ""} closes and forgets."""
     store = request.app[STORE]
     data = await _body(request)
     path = str(data.get("path") or "")
-    service = request.app[READER]
     if not path:
         await asyncio.to_thread(service.close)
-        store.config["reader"] = {}
+        store.config[key] = {}
     else:
+        if path == other.path:
+            return _err(409, f"{path} is already open as the " + ("scale" if key == "reader" else "tag reader")
+                        + ("" if key == "reader" else "; a Bridge's own scale is read with its tags"))
         ports = await asyncio.to_thread(readers.list_serial_ports)
         port = next((p for p in ports if p["path"] == path), None)
         if port is None:
             return _err(404, f"{path} is not a USB serial port on this computer")
         await asyncio.to_thread(service.open, path)
-        store.config["reader"] = {k: port[k] for k in ("path", "vid", "pid", "serial", "product")}
+        store.config[key] = _port_info(port)
     store.save()
+    request.app[SCANS].on_scale(_scale_status(request.app))
     return await reader_status(request)
+
+
+def _scale_status(app: web.Application) -> Optional[Dict[str, Any]]:
+    """The scale whose weights count: the scale port's Bridge when one is
+    open, else the tag reader's own (a Bridge with a scale)."""
+    if app[SCALE].state != "closed":
+        return app[SCALE].scale
+    return app[READER].scale
+
+
+def _scale_service(app: web.Application) -> readers.ReaderService:
+    return app[SCALE] if app[SCALE].state != "closed" else app[READER]
+
+
+async def reader_open(request: web.Request) -> web.Response:
+    return await _open_port(request, "reader", request.app[READER], request.app[SCALE])
+
+
+async def scale_open(request: web.Request) -> web.Response:
+    """A second LaneTag Bridge, for its scale only."""
+    return await _open_port(request, "scale", request.app[SCALE], request.app[READER])
 
 
 async def reader_find(request: web.Request) -> web.Response:
     """Probe the likely ports for a PN532 or LaneTag Bridge and open the first."""
     service = request.app[READER]
     await asyncio.to_thread(service.close)
-    ports = await asyncio.to_thread(readers.list_serial_ports)
+    ports = [p for p in await asyncio.to_thread(readers.list_serial_ports) if p["path"] != request.app[SCALE].path]
     found = await asyncio.to_thread(readers.find_reader, ports)
     if found is None:
         return _err(404, "no PN532 or LaneTag Bridge answered on this computer's USB serial ports")
     store = request.app[STORE]
     await asyncio.to_thread(service.open, found["path"])
-    store.config["reader"] = {k: found[k] for k in ("path", "vid", "pid", "serial", "product")}
+    store.config["reader"] = _port_info(found)
     store.save()
     return await reader_status(request)
 
@@ -220,10 +254,79 @@ async def reader_scale(request: web.Request) -> web.Response:
         command = {"calibrate": data["calibrate"]}
     else:
         return _err(400, "send {\"tare\": true} or {\"calibrate\": grams}")
-    why = await request.app[READER].scale_command(command)
+    why = await _scale_service(request.app).scale_command(command)
     if why:
         return _err(409, why)
     return web.json_response({"ok": True})
+
+
+async def weigh(request: web.Request) -> web.Response:
+    """Send the weight on the pan for a scan's spool now."""
+    try:
+        entry = await request.app[SCANS].weigh(int(request.match_info["sid"]))
+    except LookupError as e:
+        return _err(404, str(e))
+    except ValueError as e:
+        return _err(409, str(e))
+    return web.json_response({"scan": entry})
+
+
+# --- Spoolman -------------------------------------------------------------------
+
+def _spoolman_view(app: web.Application) -> Dict[str, Any]:
+    store = app[STORE]
+    return {"url": store.config["spoolman"].get("url", ""), "scale": store.config["scale_send"]}
+
+
+async def spoolman_get(request: web.Request) -> web.Response:
+    return web.json_response(_spoolman_view(request.app))
+
+
+async def spoolman_candidates(request: web.Request) -> web.Response:
+    """Spoolman addresses the printers use, and Spoolman servers discovery found."""
+    store = request.app[STORE]
+    found = request.app[DISCOVERY].snapshot().get("found") or []
+    c = await sm.candidates(request.app[SESSION], store.printers, found,
+                            lambda pid: store.secret(pid, "api_key"))
+    return web.json_response({"candidates": c, **_spoolman_view(request.app)})
+
+
+async def spoolman_set(request: web.Request) -> web.Response:
+    """{"url": ...} (checked against Spoolman, "" for none) and/or scale
+    options {"auto_send", "min_weight", "window"}."""
+    store = request.app[STORE]
+    hub = request.app[SCANS]
+    data = await _body(request)
+    out: Dict[str, Any] = {}
+    if "url" in data:
+        if str(data["url"] or "").strip():
+            try:
+                url = sm.clean_url(data["url"])
+                info = await sm.Spoolman(request.app[SESSION], url).info()
+            except sm.SpoolmanError as e:
+                return _err(409, str(e))
+            out["version"] = info.get("version")
+        else:
+            url = ""
+        store.config["spoolman"] = {"url": url}
+        hub.set_spoolman(url)
+    if any(k in data for k in ("auto_send", "min_weight", "window")):
+        opts = dict(store.config["scale_send"])
+        try:
+            if "auto_send" in data:
+                opts["auto_send"] = bool(data["auto_send"])
+            if "min_weight" in data:
+                opts["min_weight"] = int(data["min_weight"])
+            if "window" in data:
+                opts["window"] = int(data["window"])
+        except (TypeError, ValueError):
+            return _err(400, "min_weight and window are whole numbers")
+        if not (0 <= opts["min_weight"] <= 5000 and 10 <= opts["window"] <= 3600):
+            return _err(400, "min_weight is 0 to 5000 g, window 10 to 3600 s")
+        store.config["scale_send"] = opts
+        hub.configure_scale(opts)
+    store.save()
+    return web.json_response({**_spoolman_view(request.app), **out})
 
 
 async def target(request: web.Request) -> web.Response:
@@ -313,16 +416,27 @@ def make_app(store: Store, port: int, open_reader: bool = True) -> web.Applicati
         hub = ScanHub(app[SESSION], lambda pid: _plugin(app, pid))
         hub.target = store.config["target"]
         app[SCANS] = hub
-        service = readers.ReaderService(asyncio.get_running_loop(), hub.on_tag,
-                                        lambda: hub.publish("reader", app[READER].snapshot()))
-        app[READER] = service
-        if open_reader and store.config["reader"]:
-            path = readers.match_port(store.config["reader"], await asyncio.to_thread(readers.list_serial_ports))
-            if path:
-                service.open(path)
+        hub.set_spoolman(store.config["spoolman"].get("url", ""))
+        hub.configure_scale(store.config["scale_send"])
+        loop = asyncio.get_running_loop()
+
+        def changed(which: str) -> None:
+            hub.publish(which, app[READER if which == "reader" else SCALE].snapshot())
+            hub.on_scale(_scale_status(app))
+            hub.publish("weigh", hub.scale_summary())
+
+        app[READER] = readers.ReaderService(loop, hub.on_tag, lambda: changed("reader"))
+        app[SCALE] = readers.ReaderService(loop, hub.on_tag, lambda: changed("scale"), role="scale")
+        if open_reader:
+            ports = await asyncio.to_thread(readers.list_serial_ports)
+            for key, svc in (("reader", app[READER]), ("scale", app[SCALE])):
+                path = readers.match_port(store.config[key], ports)
+                if path and path != app[READER].path:
+                    svc.open(path)
 
     async def on_shutdown(app: web.Application) -> None:
         await asyncio.to_thread(app[READER].close)
+        await asyncio.to_thread(app[SCALE].close)
         await app[SCANS].close()
 
     async def on_cleanup(app: web.Application) -> None:
@@ -348,6 +462,11 @@ def make_app(store: Store, port: int, open_reader: bool = True) -> web.Applicati
     r.add_post("/api/readers", reader_open)
     r.add_post("/api/readers/find", reader_find)
     r.add_post("/api/scale", reader_scale)
+    r.add_post("/api/scale/port", scale_open)
+    r.add_post("/api/scans/{sid:\\d+}/weigh", weigh)
+    r.add_get("/api/spoolman", spoolman_get)
+    r.add_get("/api/spoolman/candidates", spoolman_candidates)
+    r.add_post("/api/spoolman", spoolman_set)
     r.add_post("/api/target", target)
     r.add_get("/api/scans", scans)
     r.add_get("/api/events", events)

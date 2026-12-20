@@ -299,3 +299,32 @@ async def test_ssh_password_stays_with_its_ssh_port(client):
     pid = (await r.json())["printer"]["id"]
     await client.post("/api/printers", headers=HOST, json={"id": pid, "host": "192.168.1.5", "ssh_port": 2222})
     assert client.server.app[STORE].secret(pid, "ssh_password") == ""
+
+
+async def test_pages_can_pair_with_an_embedded_link(tmp_path):
+    """PrintWarden mounts Link at /lanetag/: route names carry that prefix, and
+    pairing and the page routes must still be recognized."""
+    import tempfile
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from lanetag_link.store import Store
+    from lanetag_link.web import make_app
+    st = Store(tmp_path)
+    st.config["pages"] = ["https://peg.example"]
+    st.config["origins"] = ["https://peg.example"]
+    root = web.Application()
+    root.add_subapp("/lanetag/", make_app(st, 8095, open_reader=False, embedded=True))
+    here = {"Host": "10.0.0.5:8095"}
+    page = {**here, "Origin": "https://peg.example"}
+    async with TestClient(TestServer(root)) as c:
+        r = await c.post("/lanetag/api/pair", headers=page, json={"name": "Pegboard"})
+        assert r.status == 200
+        req = await r.json()
+        r = await c.post(f"/lanetag/api/pages/{req['id']}/answer", headers=here, json={"allow": True})
+        assert r.status == 200
+        got = await (await c.get(f"/lanetag/api/pair/{req['id']}", headers=page)).json()
+        auth = {**page, "Authorization": "Bearer " + got["token"]}
+        r = await c.get("/lanetag/api/scans", headers=auth)
+        assert r.status == 200
+        # still only the page routes
+        assert (await c.post("/lanetag/api/settings", headers=auth, json={"pages": []})).status == 403

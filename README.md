@@ -133,6 +133,32 @@ soon as it has a Station.
 computer" off: no USB ports opened, no Scan tab (unless a Station is set up),
 no reader settings. The default inside PrintWarden.
 
+## An Android phone as the reader (Pegboard)
+
+An Android phone can read and write spool tags for Link, through
+[Pegboard Online](https://projects.die-hard.net/tools/pegboard/)'s
+**LaneTag** tab in Chrome. Connect Pegboard to Link (Printers… > LaneTag
+Link > Connect), open the LaneTag tab on the phone, and a **This phone's NFC**
+bar sits above Link's page:
+
+- **Scan tags:** hold a spool's tag to the back of the phone. Pegboard hands
+  it to Link, which decodes it and sends it on like a USB reader's scan: to
+  the printer and slot set on the Scan tab, and to Spoolman.
+- **Write a spool…:** type a Spoolman spool number and hold a tag to the
+  phone. Link builds the same OpenSpool record a Station or LaneTag for
+  Klipper writes (the short form on a small NTAG213, which may leave the
+  spool ID out; Pegboard says what it left out).
+
+<img src="docs/phone-nfc.png" alt="Pegboard Online on a phone: This phone's NFC bar with Scan tags and Write a spool above LaneTag Link's page" width="300">
+
+It needs Chrome on Android and an https page, which is why it is Pegboard
+Online's tab and not Link's own page (http), and not the full Pegboard on a
+PrintWarden server (http). The phone reads the tag's NFC records and serial
+number: OpenSpool, OpenPrintTag, Spoolman links and other NDEF tags decode
+fully; MIFARE Classic tags (Bambu, Creality, ...) give only their serial
+number, which finds a spool whose `card_uids` list it. iPhones can't do this
+(Safari has no Web NFC).
+
 ## Inside PrintWarden
 
 PrintWarden mounts Link at `/lanetag/` when its image is built with it (see

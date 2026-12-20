@@ -80,8 +80,13 @@ async def add_cors(request: web.Request, response: web.StreamResponse) -> None:
 
 
 def _route(request: web.Request) -> str:
+    """The route as Link names it (/api/...). Inside another server (PrintWarden
+    mounts Link at /lanetag/) aiohttp's name carries that prefix: drop it, or
+    no page could pair with or use an embedded Link."""
     resource = request.match_info.route.resource
-    return resource.canonical if resource is not None else ""
+    name = resource.canonical if resource is not None else ""
+    i = name.find("/api/")
+    return name[i:] if i > 0 else name
 
 
 def _token(request: web.Request) -> str:

@@ -385,6 +385,41 @@ async def resend(request: web.Request) -> web.Response:
     return web.json_response({"scan": entry})
 
 
+# --- a phone as the reader (Pegboard Online on Android, Web NFC) -------------------
+
+async def phone_scan(request: web.Request) -> web.Response:
+    """A tag a phone read in Pegboard: {"serial", "records"} (Web NFC's NDEF
+    records, data base64). It goes the way a USB reader's scan goes."""
+    from . import phone
+    try:
+        tag = phone.phone_tag(await _body(request))
+    except phone.PhoneError as e:
+        return _err(400, str(e))
+    entry = request.app[SCANS].on_tag(tag, phone.READER)
+    return web.json_response(entry)
+
+
+async def phone_tag_for_spool(request: web.Request) -> web.Response:
+    """The records a phone writes for Spoolman spool {sid} (OpenSpool, sized
+    for ?capacity= bytes of the tag)."""
+    from . import phone
+    hub = request.app[SCANS]
+    if hub.spoolman is None:
+        return _err(409, "set Spoolman on Link's page first")
+    try:
+        sid = int(request.match_info["sid"])
+        cap = int(request.query.get("capacity") or phone.CAPACITY_DEFAULT)
+    except ValueError:
+        return _err(400, "spool and capacity must be numbers")
+    try:
+        spool = await hub.spoolman.get_spool(sid)
+        return web.json_response(phone.spool_records(spool, cap))
+    except phone.PhoneError as e:
+        return _err(400, str(e))
+    except Exception as e:  # Spoolman down or no such spool
+        return _err(502, f"Spoolman: {e}")
+
+
 async def rescan(request: web.Request) -> web.Response:
     service = request.app[READER]
     if service.state != "connected":
@@ -1006,6 +1041,8 @@ def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool =
     r.add_post("/api/scans/{sid:\\d+}/resend", resend)
     r.add_post("/api/scans/{sid:\\d+}/undo_weight", undo_weight)
     r.add_post("/api/rescan", rescan)
+    r.add_post("/api/phone/scan", phone_scan)
+    r.add_get("/api/phone/tag/{sid}", phone_tag_for_spool)
     r.add_post("/api/pair", pair_request)
     r.add_get("/api/pair/{rid}", pair_poll)
     r.add_get("/api/pages", pages_list)

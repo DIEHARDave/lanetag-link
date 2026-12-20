@@ -47,6 +47,8 @@ PAGE_ROUTES = {
     ("POST", "/api/printers/{pid}/cancel"),
     ("POST", "/api/scale"),
     ("POST", "/api/rescan"),
+    ("POST", "/api/phone/scan"),        # a phone in Pegboard reads a tag (Web NFC)
+    ("GET", "/api/phone/tag/{sid}"),    # what that phone writes for a spool
     ("POST", r"/api/scans/{sid}/weigh"),
     ("POST", r"/api/scans/{sid}/resend"),
     ("POST", r"/api/scans/{sid}/undo_weight"),

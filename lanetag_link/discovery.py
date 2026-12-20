@@ -131,7 +131,7 @@ def classify_moonraker(objects: List[str], components: List[str]) -> Dict[str, A
         model, method, label = "klipper", "lanetag_klipper", "FLSUN T1"
     elif ff_nfc:
         # Any other Klipper printer with LaneTag for Klipper (the T1 since it
-        # moved off FLSUN_NFC). The Station still sends these to lane data.
+        # moved off FLSUN_NFC). Same rule as the Station's discovery.cpp.
         model, method, label = "klipper", "lanetag_klipper", "Klipper"
     elif qidi:
         model, method, label = "qidi", "qidi_box", "Qidi"

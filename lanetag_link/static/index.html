@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaneTag Link</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e3e6eb; --ok:#127a3f; --okbg:#e3f5ea;
+          --bad:#b42318; --badbg:#fdecea; --warn:#8a5a00; --warnbg:#fff4d6; --accent:#e8710a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171c; --card:#1d2128; --ink:#e7e9ee; --muted:#98a2b3; --line:#2e333d; --okbg:#143323;
+            --ok:#6fd39a; --badbg:#3a1a17; --bad:#ff8a80; --warnbg:#3a2f12; --warn:#f5c451; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:baseline; gap:12px; padding:16px 24px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:20px; } header .v { color:var(--muted); font-size:13px; }
+  main { max-width:1100px; margin:0 auto; padding:20px 24px 60px; display:grid; gap:20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  h2 { margin:0 0 4px; font-size:16px; } p.sub { margin:0 0 12px; color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:8px 6px; border-top:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; border-top:none; }
+  button { font:inherit; font-size:13px; padding:5px 11px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button:hover { border-color:var(--muted); } button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .chip { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; margin:0 4px 4px 0; }
+  .ok { background:var(--okbg); color:var(--ok); } .bad { background:var(--badbg); color:var(--bad); } .warn { background:var(--warnbg); color:var(--warn); }
+  .muted { color:var(--muted); font-size:13px; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; width:200px; } .bar > div { height:100%; background:var(--accent); width:0; }
+  dialog { border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); max-width:760px; width:94vw; padding:18px 20px; }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  label { display:grid; gap:3px; font-size:13px; } label span { color:var(--muted); }
+  input, textarea, select { font:inherit; font-size:14px; padding:6px 8px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px; } .full { grid-column:1/-1; }
+  fieldset { border:1px solid var(--line); border-radius:8px; padding:10px 12px; } legend { font-size:13px; color:var(--muted); padding:0 4px; }
+  pre.diff { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; max-height:320px; font-size:12px; }
+  .add { color:var(--ok); } .del { color:var(--bad); }
+  .msg { padding:8px 10px; border-radius:6px; margin:8px 0; font-size:13px; }
+</style>
+</head>
+<body>
+<header><h1>LaneTag Link</h1><span class="v" id="version"></span></header>
+<main>
+
+<section>
+  <div class="row" style="justify-content:space-between">
+    <div><h2>Printers</h2><p class="sub">Link talks to these printers for you. <b>Access</b> shows whether Moonraker lets Link in, and whether it lets the web pages below call it from a browser.</p></div>
+    <div class="row"><button id="checkAll">Check all</button><button id="addBtn">Add a printer</button></div>
+  </div>
+  <table><thead><tr><th>Name</th><th>Address</th><th>Type</th><th>Access</th><th></th></tr></thead><tbody id="printers"></tbody></table>
+  <p class="muted" id="noPrinters" hidden>No printers yet: find them below, or add one by its address.</p>
+</section>
+
+<section>
+  <div class="row" style="justify-content:space-between">
+    <div><h2>Find printers</h2><p class="sub">Searches this computer's networks for Moonraker (Klipper), Flashforge, Bambu, Creality and Anycubic printers, and Spoolman.</p></div>
+    <div class="row"><div class="bar" id="bar" hidden><div></div></div><button class="primary" id="findBtn">Find printers</button></div>
+  </div>
+  <p class="muted" id="findInfo"></p>
+  <table id="foundTable" hidden><thead><tr><th>Name</th><th>Address</th><th>Type</th><th>Notes</th><th></th></tr></thead><tbody id="found"></tbody></table>
+</section>
+
+<section>
+  <h2>Settings</h2>
+  <p class="sub">Settings are kept in <code id="folder"></code>.</p>
+  <div class="grid2">
+    <label><span>Web pages that call printers from the browser (one per line). Fix access adds them to each printer's <code>cors_domains</code>.</span>
+      <textarea id="origins" rows="3"></textarea></label>
+    <label><span>More networks to search (one per line, e.g. 10.0.2.0/24)</span>
+      <textarea id="subnets" rows="3"></textarea></label>
+  </div>
+  <div class="row" style="margin-top:10px"><button id="saveSettings">Save settings</button><span class="muted" id="settingsMsg"></span></div>
+</section>
+</main>
+
+<dialog id="editDlg">
+  <form method="dialog" id="editForm">
+    <h2 id="editTitle">Printer</h2>
+    <div class="grid2" style="margin-top:10px">
+      <label><span>Name</span><input name="name"></label>
+      <label><span>Address (IP or host name)</span><input name="host" required></label>
+      <label><span>Moonraker port</span><input name="moonraker_port" type="number" min="1" max="65535"></label>
+      <label><span>Moonraker API key (only if Moonraker asks for one)</span><input name="api_key" type="password" autocomplete="off"></label>
+      <fieldset class="full"><legend>SSH: lets Link fix Moonraker's settings when Moonraker doesn't trust this computer yet</legend>
+        <div class="grid2">
+          <label><span>User</span><input name="ssh_user" placeholder="root"></label>
+          <label><span>Port</span><input name="ssh_port" type="number" min="1" max="65535" placeholder="22"></label>
+          <label><span>Password</span><input name="ssh_password" type="password" autocomplete="off"></label>
+          <label><span>Or a private key file on this computer</span><input name="ssh_key_file" placeholder="(your usual SSH keys)"></label>
+          <label class="full"><span>Advanced: moonraker.conf on the printer (empty: find it)</span><input name="moonraker_conf"></label>
+          <label><span>Advanced: file to write the change to (empty: pick)</span><input name="conf_target"></label>
+          <label><span>Advanced: command that restarts Moonraker</span><input name="restart_cmd"></label>
+        </div>
+        <p class="muted" id="hostKey"></p>
+      </fieldset>
+    </div>
+    <p class="muted">Passwords and API keys are stored on this computer only, in a file only you can read, and are never shown again. Leave a field empty to keep what's saved.</p>
+    <div class="msg bad" id="editErr" hidden></div>
+    <div class="row" style="justify-content:flex-end"><button value="cancel" formnovalidate>Cancel</button><button class="primary" id="editSave" value="save">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="fixDlg">
+  <h2 id="fixTitle">Fix access</h2>
+  <div id="fixBody"></div>
+  <div class="row" style="justify-content:space-between;margin-top:12px">
+    <label style="display:flex;gap:6px;align-items:center"><span>Change it through</span>
+      <select id="fixRoute"><option value="auto">Moonraker if it lets Link in, else SSH</option><option value="moonraker">Moonraker</option><option value="ssh">SSH</option></select></label>
+    <div class="row"><button id="fixClose">Close</button><button class="primary" id="fixApply" disabled>Change it and restart Moonraker</button></div>
+  </div>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s);
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v); }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : String(k));
+  return e;
+}
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  let data = null; try { data = await r.json(); } catch {}
+  if (!r.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
+  return data;
+}
+const TYPE = { moonraker: "Moonraker", flashforge: "Flashforge", bambu: "Bambu Lab", creality: "Creality", anycubic: "Anycubic", spoolman: "Spoolman" };
+const MODEL = { ad5x: "AD5X", creator5: "Creator 5", ad5m: "AD5M", snapmaker_u1: "Snapmaker U1", qidi: "Qidi", klipper: "Klipper" };
+let state = { printers: [], access: {} };
+
+function accessCell(p) {
+  if (p.kind !== "moonraker") return el("span", { class: "muted" }, "n/a");
+  const a = state.access[p.id];
+  if (!a) return el("span", { class: "muted" }, "not checked");
+  if (a.loading) return el("span", { class: "muted" }, "checking…");
+  if (a.failed) return el("span", { class: "chip bad" }, a.failed);
+  const box = el("div");
+  if (!a.reachable) { box.append(el("span", { class: "chip bad" }, "no answer")); return box; }
+  if (a.trusted) box.append(el("span", { class: "chip ok", title: "Moonraker trusts " + a.link_ip }, "Link: trusted"));
+  else if (a.api_key_ok) box.append(el("span", { class: "chip ok" }, "Link: API key"));
+  else box.append(el("span", { class: "chip bad", title: a.link_ip + " is not in trusted_clients" }, a.api_key_ok === false ? "Link: API key refused" : "Link: not trusted"));
+  for (const [o, ok] of Object.entries(a.origins || {})) {
+    const host = o.replace(/^https?:\/\//, "");
+    box.append(el("span", { class: "chip " + (ok ? "ok" : ok === false ? "bad" : "warn"), title: o }, host + (ok ? ": allowed" : ok === false ? ": blocked" : ": ?")));
+  }
+  if (a.state) box.append(el("span", { class: "chip warn" }, a.state));
+  return box;
+}
+
+function renderPrinters() {
+  const tb = $("#printers"); tb.replaceChildren();
+  $("#noPrinters").hidden = state.printers.length > 0;
+  for (const p of state.printers) {
+    const a = state.access[p.id];
+    const needsFix = a && a.needs && Object.keys(a.needs).length > 0;
+    tb.append(el("tr", {},
+      el("td", {}, p.name),
+      el("td", {}, p.host + (p.kind === "moonraker" && p.moonraker_port !== 7125 ? ":" + p.moonraker_port : "")),
+      el("td", {}, (TYPE[p.kind] || p.kind) + (p.model && MODEL[p.model] ? " · " + MODEL[p.model] : "")),
+      el("td", {}, accessCell(p)),
+      el("td", {}, el("div", { class: "row", style: "justify-content:flex-end" },
+        p.kind === "moonraker" ? el("button", { onclick: () => checkOne(p.id) }, "Check") : null,
+        p.kind === "moonraker" ? el("button", { class: needsFix ? "primary" : "", onclick: () => openFix(p) }, "Fix access") : null,
+        el("button", { onclick: () => openEdit(p) }, "Edit"),
+        el("button", { onclick: () => removePrinter(p) }, "Remove")))));
+  }
+}
+
+async function loadPrinters() { state.printers = (await api("/api/printers")).printers; renderPrinters(); }
+async function checkOne(id) {
+  state.access[id] = { loading: true }; renderPrinters();
+  try { state.access[id] = await api(`/api/printers/${id}/access`); }
+  catch (e) { state.access[id] = { failed: e.message }; }
+  renderPrinters();
+}
+$("#checkAll").onclick = () => state.printers.filter(p => p.kind === "moonraker").forEach(p => checkOne(p.id));
+
+async function removePrinter(p) {
+  if (!confirm(`Remove ${p.name} from Link? (Nothing on the printer changes.)`)) return;
+  await api(`/api/printers/${p.id}/delete`, {}); delete state.access[p.id]; loadPrinters();
+}
+
+// --- edit ---
+let editing = null;
+function openEdit(p) {
+  editing = p || {};
+  const f = $("#editForm");
+  $("#editTitle").textContent = p && p.id ? "Edit " + p.name : "Add a printer";
+  for (const n of ["name","host","moonraker_port","ssh_user","ssh_port","ssh_key_file","moonraker_conf","conf_target","restart_cmd"])
+    f.elements[n].value = editing[n] ?? (n === "moonraker_port" ? 7125 : "");
+  for (const n of ["api_key", "ssh_password"]) { f.elements[n].value = ""; f.elements[n].placeholder = editing[n + "_set"] ? "(saved; type to replace)" : ""; }
+  const hk = $("#hostKey"); hk.replaceChildren();
+  if (editing.ssh_host_key) hk.append("SSH host key: " + editing.ssh_host_key + " ", el("button", { type: "button", onclick: async () => {
+    await api(`/api/printers/${editing.id}/forget_host_key`, {}); editing.ssh_host_key = ""; hk.textContent = "Saved host key cleared: the next SSH connection saves the new one."; loadPrinters(); } }, "Forget it"));
+  $("#editErr").hidden = true;
+  $("#editDlg").showModal();
+}
+$("#addBtn").onclick = () => openEdit(null);
+$("#editForm").addEventListener("submit", async (ev) => {
+  if (ev.submitter && ev.submitter.value !== "save") return;
+  ev.preventDefault();
+  const f = ev.target, body = {};
+  if (editing.id) body.id = editing.id;
+  for (const n of ["name","host","ssh_user","ssh_key_file","moonraker_conf","conf_target","restart_cmd"]) body[n] = f.elements[n].value.trim();
+  for (const n of ["moonraker_port","ssh_port"]) if (f.elements[n].value) body[n] = Number(f.elements[n].value);
+  for (const n of ["api_key","ssh_password"]) if (f.elements[n].value) body[n] = f.elements[n].value;
+  for (const k of ["kind","model","method"]) if (editing[k]) body[k] = editing[k];
+  try { const r = await api("/api/printers", body); $("#editDlg").close(); await loadPrinters(); if (r.printer.kind === "moonraker") checkOne(r.printer.id); }
+  catch (e) { $("#editErr").textContent = e.message; $("#editErr").hidden = false; }
+});
+
+// --- fix access ---
+let fixing = null, fixPlan = null;
+function diffView(text) {
+  const pre = el("pre", { class: "diff" });
+  for (const line of text.split("\n")) pre.append(el("span", { class: line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "" }, line + "\n"));
+  return pre;
+}
+async function loadPlan() {
+  const body = $("#fixBody"); $("#fixApply").disabled = true; fixPlan = null;
+  body.replaceChildren(el("p", { class: "muted" }, "Reading the printer's Moonraker config…"));
+  try {
+    const plan = await api(`/api/printers/${fixing.id}/access/plan`, { route: $("#fixRoute").value });
+    state.access[fixing.id] = plan.status; renderPrinters();
+    if (!plan.file) { body.replaceChildren(el("div", { class: "msg ok" }, "Nothing to change: Link and every web page in Settings can reach this printer.")); return; }
+    fixPlan = plan;
+    const needs = plan.status.needs;
+    body.replaceChildren(
+      el("p", {}, "Link will change ", el("code", {}, plan.file), plan.new_file ? " (a new file)" : "", " through ", plan.route === "ssh" ? "SSH" : "Moonraker",
+        ", keep a backup of the old file next to it, then restart Moonraker (Klipper keeps running)."),
+      el("ul", {},
+        needs.trusted_clients ? el("li", {}, "trusted_clients gets ", el("code", {}, needs.trusted_clients.join(", ")), " (this computer)") : null,
+        needs.cors_domains ? el("li", {}, "cors_domains gets ", el("code", {}, needs.cors_domains.join(", "))) : null),
+      diffView(plan.diff),
+      plan.status.state === "printing" || plan.status.state === "paused" ? el("div", { class: "msg warn" }, `The printer is ${plan.status.state}: Link won't restart Moonraker until it's idle.`) : null);
+    $("#fixApply").disabled = plan.status.state === "printing" || plan.status.state === "paused";
+  } catch (e) { body.replaceChildren(el("div", { class: "msg bad" }, e.message)); }
+}
+function openFix(p) { fixing = p; $("#fixTitle").textContent = "Fix access: " + p.name; $("#fixRoute").value = "auto"; $("#fixDlg").showModal(); loadPlan(); }
+$("#fixRoute").onchange = loadPlan;
+$("#fixClose").onclick = () => $("#fixDlg").close();
+$("#fixApply").onclick = async () => {
+  if (!fixPlan) return;
+  $("#fixApply").disabled = true;
+  const body = $("#fixBody");
+  body.append(el("p", { class: "muted" }, "Changing it and restarting Moonraker…"));
+  try {
+    const r = await api(`/api/printers/${fixing.id}/access/apply`, { route: fixPlan.route, diff: fixPlan.diff });
+    state.access[fixing.id] = r.status; renderPrinters();
+    const left = r.status && r.status.needs ? Object.keys(r.status.needs) : [];
+    body.replaceChildren(el("div", { class: "msg " + (left.length ? "warn" : "ok") },
+      r.changed ? `Changed ${r.file}` + (r.backup ? ` (backup: ${r.backup})` : "") + `; ${r.restart}. ` : "Nothing needed changing. ",
+      left.length ? "Still missing after the restart: " + left.join(", ") + ". Moonraker may still be starting: press Check in a moment." : "Access checks out now."));
+  } catch (e) { body.append(el("div", { class: "msg bad" }, e.message)); }
+};
+
+// --- find ---
+let polling = null;
+function renderFound(snap) {
+  $("#bar").hidden = !snap.running; $("#bar").firstElementChild.style.width = snap.progress + "%";
+  $("#findBtn").disabled = snap.running;
+  $("#findInfo").textContent = snap.error ? "Search failed: " + snap.error
+    : snap.subnets.length ? (snap.running ? "Searching " : "Searched ") + snap.subnets.join(", ") + (snap.running ? "…" : `: ${snap.found.length} found.`) : "";
+  const tb = $("#found"); tb.replaceChildren(); $("#foundTable").hidden = !snap.found.length;
+  const have = new Set(state.printers.map(p => p.host + "|" + p.kind));
+  for (const f of snap.found) {
+    const added = have.has(f.host + "|" + f.kind);
+    tb.append(el("tr", {}, el("td", {}, f.name), el("td", {}, f.host),
+      el("td", {}, (TYPE[f.kind] || f.kind) + (MODEL[f.model] && f.kind === "moonraker" ? " · " + MODEL[f.model] : "")),
+      el("td", { class: "muted" }, f.note || ""),
+      el("td", {}, added ? el("span", { class: "muted" }, "added") : el("button", { onclick: async () => {
+        const r = await api("/api/printers", { name: f.name, host: f.host, kind: f.kind, model: f.model, method: f.method });
+        await loadPrinters(); renderFound(snap); if (f.kind === "moonraker") checkOne(r.printer.id); } }, "Add"))));
+  }
+}
+async function poll() { const s = await api("/api/discover"); renderFound(s); if (s.running) polling = setTimeout(poll, 700); }
+$("#findBtn").onclick = async () => { try { renderFound(await api("/api/discover", {})); clearTimeout(polling); poll(); } catch (e) { $("#findInfo").textContent = e.message; } };
+
+// --- settings ---
+async function loadStatus() {
+  const s = await api("/api/status");
+  $("#version").textContent = "v" + s.version; $("#folder").textContent = s.settings_folder;
+  $("#origins").value = s.origins.join("\n"); $("#subnets").value = s.subnets.join("\n");
+}
+$("#saveSettings").onclick = async () => {
+  const lines = (id) => $(id).value.split("\n").map(x => x.trim()).filter(Boolean);
+  try { await api("/api/settings", { origins: lines("#origins"), subnets: lines("#subnets") }); $("#settingsMsg").textContent = "Saved."; loadStatus(); }
+  catch (e) { $("#settingsMsg").textContent = e.message; }
+};
+
+loadStatus(); loadPrinters().then(() => state.printers.filter(p => p.kind === "moonraker").forEach(p => checkOne(p.id))); poll();
+</script>
+</body>
+</html>

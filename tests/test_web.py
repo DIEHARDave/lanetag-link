@@ -1,0 +1,78 @@
+import json
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from lanetag_link.discovery import classify_moonraker
+from lanetag_link.store import Store
+from lanetag_link.web import make_app
+
+PORT = 7140
+HOST = {"Host": f"localhost:{PORT}"}
+
+
+@pytest.fixture
+async def client(tmp_path):
+    app = make_app(Store(tmp_path), PORT)
+    async with TestClient(TestServer(app)) as c:
+        yield c
+
+
+async def test_rejects_unknown_host(client):
+    r = await client.get("/api/status", headers={"Host": "evil.example:7140"})
+    assert r.status == 421
+
+
+async def test_rejects_other_origin(client):
+    r = await client.post("/api/printers", headers={**HOST, "Origin": "https://evil.example"},
+                          json={"host": "10.0.0.5"})
+    assert r.status == 403
+
+
+async def test_post_must_be_json(client):
+    r = await client.post("/api/printers", headers={**HOST, "Content-Type": "text/plain"}, data="host=1")
+    assert r.status == 415
+
+
+async def test_secrets_stay_out_of_answers(client, tmp_path):
+    r = await client.post("/api/printers", headers={**HOST, "Origin": f"http://localhost:{PORT}"},
+                          json={"host": "10.0.0.5", "ssh_password": "hunter2", "api_key": "k"})
+    assert r.status == 200
+    body = await r.json()
+    assert "hunter2" not in json.dumps(body)
+    assert body["printer"]["ssh_password_set"] is True
+    r = await client.get("/api/printers", headers=HOST)
+    assert "hunter2" not in await r.text()
+    assert "hunter2" not in (tmp_path / "config.json").read_text()
+    assert "hunter2" in (tmp_path / "secrets.json").read_text()
+
+
+async def test_empty_secret_keeps_and_blank_clears(client, tmp_path):
+    r = await client.post("/api/printers", headers=HOST, json={"host": "10.0.0.5", "ssh_password": "pw"})
+    pid = (await r.json())["printer"]["id"]
+    await client.post("/api/printers", headers=HOST, json={"id": pid, "host": "10.0.0.5"})
+    assert "pw" in (tmp_path / "secrets.json").read_text()
+    await client.post("/api/printers", headers=HOST, json={"id": pid, "host": "10.0.0.5", "ssh_password": ""})
+    assert pid not in json.loads((tmp_path / "secrets.json").read_text())
+
+
+async def test_settings_validate_origins(client):
+    r = await client.post("/api/settings", headers=HOST, json={"origins": ["https://x.example/path"]})
+    assert r.status == 400
+    r = await client.post("/api/settings", headers=HOST, json={"origins": ["https://x.example/"]})
+    assert (await r.json())["origins"] == ["https://x.example"]
+
+
+async def test_settings_refuse_big_subnet(client):
+    r = await client.post("/api/settings", headers=HOST, json={"subnets": ["10.0.0.0/16"]})
+    assert r.status == 400
+
+
+def test_classify_like_the_station():
+    assert classify_moonraker(["zmod", "zmod_ifs", "lanetag_klipper", "extruder"], [])["method"] == "lanetag_klipper"
+    c = classify_moonraker(["zmod", "extruder", "extruder1", "extruder2", "extruder3"], [])
+    assert (c["model"], c["method"]) == ("creator5", "zmod_basic")
+    assert classify_moonraker(["print_task_config"], ["spoollink"])["method"] == "snapmaker"
+    assert classify_moonraker(["AFC", "extruder"], [])["method"] == "afc"
+    assert classify_moonraker(["box_stepper slot0"], [])["model"] == "qidi"
+    assert classify_moonraker(["extruder"], [])["method"] == "lane_data"

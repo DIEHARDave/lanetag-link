@@ -265,6 +265,47 @@ may let an https page call a LAN http address after a permission prompt.
 If that works, PrintWarden Lite on the public site could call a local
 Link without a certificate on Link. Test it before relying on it.
 
+## Printer access (built, v0.1 work)
+
+Link itself never needs `cors_domains` (it isn't a browser), but it needs
+Moonraker to trust it (`trusted_clients`, or an API key). Web pages that
+call printers from the browser (Pegboard, PrintWarden Lite) need
+`cors_domains`. **Fix access** sets both:
+
+- **Through Moonraker** when Link is trusted. `/server/config` lists the
+  config files in reading order with their sections, and Link reads them
+  from the `config` root. Moonraker names files relative to the folder of
+  the file it was started with, or by absolute path, and that folder may be
+  a symlink of the config root (Zmod: `/root/printer_data/config` →
+  `/usr/data/config`) or a different folder (Kiln: started from
+  `/run/moonraker/moonraker.conf`). So Link maps each listed file into the
+  config root and accepts it only when the copy there has the same
+  sections.
+  - If every file maps, Link follows the include order itself
+    (`moonconf.effective`, same rules as Moonraker's confighelper) and
+    checks each candidate edit by re-reading the whole config with it.
+  - If some don't map (Kiln's plugin files), it uses the live values from
+    `/server/config` `orig`, and edits only a file read at or after the
+    last `[authorization]` that either set the option or doesn't set it.
+  - Upload with `/server/files/upload` (root `config`), back up with
+    `/server/files/copy`, then `POST /server/restart` (in-process, so it
+    works on Kiln without `managed_services`).
+- **Over SSH** when Link isn't trusted yet. Plain `sh` commands (no SFTP:
+  dropbear printers often lack it). It finds `moonraker.conf` from
+  Moonraker's command line (`-c` / `-d`), else from known paths, and follows
+  includes with `ls` + glob matching. It restarts Moonraker through
+  systemd or `/etc/init.d/*moonraker*`, or with a restart command the user
+  sets. Host keys: trust on first use, stored per printer.
+- Both routes: a unified diff is shown first, and `apply` re-plans and
+  refuses if the diff differs from the one the user saw. A backup is made,
+  entries are only ever added, and Moonraker isn't restarted while
+  printing or paused.
+
+Tested read-only (dry-run plans) 2026-12-20 on AD5X-1 and the C5 (Zmod),
+AD5X-2 and the V400 (Kiln), the T1 and the U1, both routes where SSH
+logins were known. **Not yet tested:** an actual apply and restart, and a
+printer that doesn't trust Link.
+
 ## Security
 
 Link controls printers. A web page on the internet, or another device on
@@ -328,8 +369,7 @@ users, with `tools/release.sh` and the pre-push guard.
   Station firmware setting (Wi-Fi or USB). Is "LaneTag Link" still right,
   given that PrintWarden uses it too and PrintWarden isn't a LaneTag
   product?
-- **Port.** Pick a default that doesn't clash with 7125 (Moonraker), 7130
-  (HelixScreen), 7912 (Spoolman), 8095 (PrintWarden) or 8898.
+- ~~**Port.**~~ Decided: **7140** (clear of 7125, 7130, 7912, 8095, 8898).
 - **Page.** Reuse the Station's page as-is, or write a new one? Reuse is
   faster. A new one could also fit Pegboard's look.
 - **Printer list owner:** Link or PrintWarden.

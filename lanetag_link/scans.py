@@ -129,7 +129,8 @@ class ScanHub:
         self._tasks: set = set()
         self.spoolman: Optional[Spoolman] = None
         self._refs: Dict[int, _Ref] = {}
-        self._bodies: Dict[int, Dict[str, Any]] = {}  # raw reads, for "Send to printer again"
+        self._bodies: Dict[int, Dict[str, Any]] = {}
+        self._before: Dict[int, Dict[str, Any]] = {}  # spool before a scan's weights, for Undo  # raw reads, for "Send to printer again"
         self._weighing = False
         self.configure_scale(DEFAULT_SCALE)
 
@@ -177,6 +178,7 @@ class ScanHub:
         for old in self.scans[HISTORY:]:
             self._refs.pop(old["id"], None)
             self._bodies.pop(old["id"], None)
+            self._before.pop(old["id"], None)
         del self.scans[HISTORY:]
         self.publish("scan", entry)
         if tag.incomplete:
@@ -269,6 +271,11 @@ class ScanHub:
         ref = self._refs.get(entry["id"])
         spool_id = (entry.get("spool") or {}).get("id")
         try:
+            # Keep what the spool had before this scan's first weight, for Undo.
+            if entry["id"] not in self._before:
+                before = await self.spoolman.get_spool(spool_id)
+                self._before[entry["id"]] = {"spool_id": spool_id, "used_weight": float(before.get("used_weight") or 0),
+                                             "remaining_weight": before.get("remaining_weight")}
             spool = await self.spoolman.measure(spool_id, grams)
             entry["spool"] = spool_summary(spool)
             left = entry["spool"].get("remaining_weight")
@@ -280,8 +287,32 @@ class ScanHub:
             self._weighing = False
         if ref is not None:
             self.sync.record(ref, grams, ok, msg, spool_id)
-        entry["weight"] = {"grams": grams, "ok": ok, "message": msg, "time": time.time()}
+        entry["weight"] = {"grams": grams, "ok": ok, "message": msg, "time": time.time(),
+                           "can_undo": entry["id"] in self._before}
         self.publish("scan", entry)
+
+    async def undo_weight(self, scan_id: int) -> Dict[str, Any]:
+        """Put the spool back to what it had before this scan's weights went
+        to Spoolman (the wrong spool was on the scale)."""
+        entry = next((e for e in self.scans if e["id"] == scan_id), None)
+        if entry is None:
+            raise LookupError("that scan is gone")
+        before = self._before.get(scan_id)
+        if before is None or self.spoolman is None:
+            raise ValueError("no weight from this scan to undo")
+        try:
+            spool = await self.spoolman.patch_spool(before["spool_id"], {"used_weight": before["used_weight"]})
+        except SpoolmanError as e:
+            raise ValueError(str(e))
+        del self._before[scan_id]
+        entry["spool"] = spool_summary(spool)
+        left = entry["spool"].get("remaining_weight")
+        entry["weight"] = {"grams": None, "ok": True, "undone": True, "can_undo": False, "time": time.time(),
+                           "message": "Weight undone" + (f": back to {left} g of filament left" if left is not None else "")}
+        # The weight on the pan now counts as already sent for this scan, so
+        # it is not sent again on its own; a new weight (a lifted spool) is.
+        self.publish("scan", entry)
+        return entry
 
     async def send(self, entry: Dict[str, Any], printer_id: str, body: Dict[str, Any]) -> None:
         sent: Dict[str, Any] = {"printer": printer_id, "state": "sending", "outcome": "", "message": ""}

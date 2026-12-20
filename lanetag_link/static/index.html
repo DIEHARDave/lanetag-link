@@ -114,6 +114,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
     <div class="actions">
       <button class="btn primary" id="scaleSend">Send weight to Spoolman</button>
       <button class="btn" id="scaleTare">Tare</button>
+      <button class="btn hidden" id="scaleUndo" title="Put the spool back to what it had in Spoolman before this scan's weight">Undo weight</button>
     </div>
     <div class="row hidden" id="scaleCal" style="margin-top:8px;gap:8px;align-items:end">
       <div><label for="scaleKnown">Known weight on the pan (g)</label><input id="scaleKnown" type="number" min="1" step="0.1" placeholder="e.g. 500"></div>
@@ -434,12 +435,18 @@ function renderScale() {
   $("scaleTare").textContent = sc.family === "AiLink" ? "Pan is empty" : "Tare";
   $("scaleTare").disabled = !sc.can_tare;
   if (s && s.weight) setStatus($("scaleMsg"), s.weight.message, s.weight.ok);
+  $("scaleUndo").classList.toggle("hidden", !(s && s.weight && s.weight.can_undo));
 }
 async function scaleAction(body) {
   try { await api("/api/scale", body); setStatus($("scaleMsg"), ""); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 }
 $("scaleTare").onclick = () => scaleAction({tare: true});
 $("scaleCalibrate").onclick = () => scaleAction({calibrate: +$("scaleKnown").value});
+$("scaleUndo").onclick = async () => {
+  const s = current();
+  if (!confirm(`Undo the weight sent for ${s.spool ? s.spool.title : "this spool"}? Spoolman gets back the amount it had before this scan.`)) return;
+  try { await api(`/api/scans/${s.id}/undo_weight`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
+};
 $("scaleSend").onclick = async () => {
   try { await api(`/api/scans/${current().id}/weigh`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 };

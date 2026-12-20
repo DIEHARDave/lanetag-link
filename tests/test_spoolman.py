@@ -36,6 +36,15 @@ def make_spoolman():
         w = (await request.json())["weight"]
         measured.append(w)
         s["remaining_weight"] = w - s["spool_weight"]
+        s["used_weight"] = s["initial_weight"] - s["remaining_weight"]
+        return web.json_response(s)
+
+    async def patch(request):
+        s = spools[int(request.match_info["id"])]
+        body = await request.json()
+        s.update(body)
+        if "used_weight" in body:
+            s["remaining_weight"] = s["initial_weight"] - s["used_weight"]
         return web.json_response(s)
 
     app = web.Application()
@@ -43,6 +52,7 @@ def make_spoolman():
     app.router.add_get("/api/v1/spool", all_spools)
     app.router.add_get("/api/v1/spool/{id}", one)
     app.router.add_put("/api/v1/spool/{id}/measure", measure)
+    app.router.add_patch("/api/v1/spool/{id}", patch)
     return app, measured
 
 
@@ -173,3 +183,22 @@ async def test_candidates_from_printers_and_discovery(fake, monkeypatch):
     c = await spoolman.candidates(session, printers, found)
     assert c[0] == {"url": "http://192.168.1.206:7912", "sources": ["AD5X-1", "C5"]}
     assert c[1] == {"url": "http://192.168.1.96:7912", "sources": ["found on the network"]}
+
+
+async def test_undo_puts_back_the_amount_before_the_scan(fake):
+    session, url, measured = fake
+    hub = scans.ScanHub(session, lambda pid: None)
+    hub.set_spoolman(url)
+    entry = hub.on_tag(openspool_tag(), "PN532")
+    await _settle(hub)
+    assert entry["spool"]["remaining_weight"] == 900
+    hub.on_scale({"state": "connected", "grams": 500, "settled": True, "moves": 2})  # the wrong spool
+    await _settle(hub)
+    hub.on_scale({"state": "connected", "grams": 450, "settled": True, "moves": 3})
+    await _settle(hub)
+    assert measured == [500, 450] and entry["weight"]["can_undo"]
+    await hub.undo_weight(entry["id"])
+    assert entry["spool"]["remaining_weight"] == 900
+    assert entry["weight"]["undone"] and not entry["weight"]["can_undo"]
+    with pytest.raises(ValueError, match="no weight"):
+        await hub.undo_weight(entry["id"])

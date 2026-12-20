@@ -83,6 +83,13 @@ class Spoolman:
         return spool
 
 
+    async def patch_spool(self, spool_id: int, fields: Dict[str, Any]) -> Dict[str, Any]:
+        spool = await self.request("PATCH", f"/v1/spool/{int(spool_id)}", json=fields)
+        if not isinstance(spool, dict) or "id" not in spool:
+            raise SpoolmanError(f"Spoolman did not update spool {spool_id}")
+        return spool
+
+
 def spool_summary(spool: Dict[str, Any]) -> Dict[str, Any]:
     """What the page shows for a spool."""
     out = {"id": spool.get("id"), "title": spool_title(spool), "color": spool_color(spool)}

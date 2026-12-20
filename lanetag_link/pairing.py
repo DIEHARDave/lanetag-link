@@ -59,6 +59,7 @@ GRANTS = {
 }
 WRITE_RULES = [
     ("POST", r"server/files/(upload|directory|move|copy)", "files"),
+    ("POST", r"server/database/item", "files"),  # tool bookkeeping only: web.WRITE_NAMESPACES
     ("DELETE", r"server/files/(directory|(config|gcodes)/.+)", "files"),
     ("POST", r"printer/gcode/script", "printer"),
     ("POST", r"printer/print/(start|pause|resume|cancel)", "printer"),

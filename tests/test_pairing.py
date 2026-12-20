@@ -227,3 +227,34 @@ async def test_writes_need_the_pages_grant(client):
         assert r.status == 403
     finally:
         await server.close()
+
+
+async def test_helix_namespaces(client):
+    seen = []
+
+    async def moonraker(request):
+        seen.append((request.method, request.path_qs, await request.read()))
+        return web.json_response({"result": {"value": {}}})
+
+    fake = web.Application()
+    fake.router.add_route("*", "/{tail:.*}", moonraker)
+    server = TestServer(fake)
+    await server.start_server()
+    try:
+        _, got = await pair(client)
+        auth = {**FROM_PEG, "Authorization": "Bearer " + got["token"]}
+        await client.post("/api/printers/share", headers=auth,
+                          json={"printers": [{"name": "Bench", "url": f"http://127.0.0.1:{server.port}"}]})
+        via = f"/api/via/127.0.0.1/{server.port}"
+        r = await client.get(via + "/server/database/item?namespace=helix-screen&key=home_layout", headers=auth)
+        assert r.status == 200  # the Layout Editor's read
+        pages = await (await client.get("/api/pages", headers=HOST)).json()
+        await client.post(f"/api/pages/paired/{pages['paired'][0]['id']}/grants", headers=HOST, json={"grants": ["files"]})
+        r = await client.post(via + "/server/database/item", headers=auth,
+                              json={"namespace": "helix_plugin_manager", "key": "installed", "value": {"x": 1}})
+        assert r.status == 200 and b"helix_plugin_manager" in seen[-1][2]
+        r = await client.post(via + "/server/database/item", headers=auth,
+                              json={"namespace": "moonraker", "key": "x", "value": 1})
+        assert r.status == 403 and len(seen) == 2
+    finally:
+        await server.close()

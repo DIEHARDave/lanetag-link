@@ -43,8 +43,12 @@ PROXY_PATHS = {
 PROXY_PREFIXES = ("server/files/config/",)
 # Database namespaces the proxy reads: the web UIs' names and settings, lane
 # data, and the tools' own. Others may hold things a web page shouldn't see.
-PROXY_NAMESPACES = {"fluidd", "mainsail", "lane_data", "helix", "helix_plugin_manager", "lanetag_klipper",
+PROXY_NAMESPACES = {"fluidd", "mainsail", "lane_data", "helix-screen", "helix_plugin_manager", "lanetag_klipper",
                     "lanetag_pa"}
+# Database namespaces a paired page may write through Link (with the "files"
+# grant): the tools' own bookkeeping (Printer Plugins Manager, HelixScreen's
+# home layout).
+WRITE_NAMESPACES = {"helix_plugin_manager", "helix-screen"}
 SCANS = web.AppKey("scans", ScanHub)
 
 
@@ -427,7 +431,18 @@ async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.S
     if write:
         if request.headers.get("Content-Type"):
             headers["Content-Type"] = request.headers["Content-Type"]
-        kw["data"] = request.content  # streamed: uploads are not limited to client_max_size
+        if path == "server/database/item":
+            # A small JSON body: only the tools' own namespaces.
+            raw = await request.read()
+            try:
+                ns = json.loads(raw or b"{}").get("namespace") or request.query.get("namespace")
+            except (ValueError, AttributeError):
+                ns = None
+            if ns not in WRITE_NAMESPACES:
+                return _err(403, "Link doesn't pass writes to that database namespace on")
+            kw["data"] = raw
+        else:
+            kw["data"] = request.content  # streamed: uploads are not limited to client_max_size
     try:
         async with request.app[SESSION].request(request.method, url, headers=headers, **kw,
                                                 timeout=aiohttp.ClientTimeout(total=300 if write else 15,

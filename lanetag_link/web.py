@@ -110,13 +110,16 @@ async def status(request: web.Request) -> web.Response:
     store = request.app[STORE]
     if request.get(PAGE):
         # A paired page: what Link is, nothing about this computer.
+        # Also what it does, so the page can say so: built into PrintWarden,
+        # its own readers on or off, how many Stations it runs.
         return web.json_response({"product": "LaneTag Link", "version": __version__,
-                                  "page": request[PAGE]["name"]})
+                                  "page": request[PAGE]["name"], "embedded": request.app.get(EMBEDDED, False),
+                                  "readers": readers_on(request.app), "stations": len(_stations(request.app))})
     return web.json_response({"product": "LaneTag Link", "version": __version__, "settings_folder": str(store.folder),
                               "port": store.config["port"], "origins": store.config["origins"],
                               "subnets": store.config["subnets"], "pages": store.config["pages"],
                               "link_ip": store.config.get("link_ip", ""), "embedded": request.app.get(EMBEDDED, False),
-                              "readers": readers_on(request.app)})
+                              "readers": readers_on(request.app), "stations": len(_stations(request.app))})
 
 
 async def settings(request: web.Request) -> web.Response:

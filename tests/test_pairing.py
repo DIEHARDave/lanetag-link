@@ -70,6 +70,13 @@ async def test_paired_page_may_use_page_routes_only(client):
     assert r.status == 200 and r.headers["Access-Control-Allow-Origin"] == PEG
     status = await (await client.get("/api/status", headers=auth)).json()
     assert status["product"] == "LaneTag Link" and "settings_folder" not in status
+    # What it does, for the page's wording; nothing about this computer
+    assert status["embedded"] is False and status["stations"] == 0 and "readers" in status
+    # Before pairing: only that it is a Link, and whether it is PrintWarden's
+    r = await client.get("/api/status", headers=FROM_PEG)
+    body = await r.json()
+    assert r.status == 401 and body["product"] == "LaneTag Link" and body["embedded"] is False
+    assert set(body) == {"error", "product", "embedded"}
     for path, body in (("/api/settings", {"origins": []}), ("/api/printers", {"host": "1.2.3.4"}),
                        ("/api/spoolman", {"url": ""})):
         r = await client.post(path, headers=auth, json=body)

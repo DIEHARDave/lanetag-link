@@ -102,7 +102,13 @@ def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_h
     own = {f"http://{h}" for h in hosts}
 
     def deny(status: int, text: str) -> web.Response:
-        return web.json_response({"error": text}, status=status)
+        body = {"error": text}
+        if status == 401:
+            # Before pairing a page may know what it found: a Link, and whether it
+            # is the one built into PrintWarden (Pegboard Online offers the full
+            # PrintWarden then). Nothing about this computer.
+            body.update(product="LaneTag Link", embedded=embedded)
+        return web.json_response(body, status=status)
 
     @web.middleware
     async def guard(request: web.Request, handler):

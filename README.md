@@ -86,6 +86,23 @@ which version). Change it in lanetag-klipper and sync; only
 `vendor/lanetag/transport/` (pyserial in place of termios and usbfs) is
 Link's own.
 
+## LaneTag Stations
+
+Link can be the page for a LaneTag Station Wi-Fi on the network: add it
+under **Printers > LaneTag Stations** (its address, and its page password if
+it has one), then pick it under **Reader** on the Scan tab. The Scan tab then
+shows the Station's last scan, its printers, slots and scale, and its buttons
+work on the Station, with all the Station's printer methods (Bambu, Creality
+CFS, Anycubic ACE, Qidi, Flashforge stock...). The Station keeps its own
+printers and settings: change those on its own page (linked there). Link
+passes on only what the Station's Scan tab does, never its settings, Wi-Fi
+or firmware. A headless Link (no readers of its own) shows the Scan tab as
+soon as it has a Station.
+
+**Headless:** Settings > This computer > "Use tag readers and a scale on this
+computer" off: no USB ports opened, no Scan tab (unless a Station is set up),
+no reader settings. The default inside PrintWarden.
+
 ## Inside PrintWarden
 
 PrintWarden mounts Link at `/lanetag/` when its image is built with it (see

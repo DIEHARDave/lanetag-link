@@ -7,7 +7,7 @@ import ipaddress
 import json
 from importlib import resources
 from urllib.parse import urlencode
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import aiohttp
 from aiohttp import web
@@ -17,6 +17,7 @@ from .discovery import Discovery
 from .moonraker import Moonraker, MoonrakerError
 from .scans import PrinterPlugin, ScanHub
 from . import spoolman as sm
+from . import stations as st
 from .pairing import GRANTS, Pairing, write_grant
 from .security import CORS_ORIGIN, PAGE, add_cors, make_middleware
 from .store import Store
@@ -535,6 +536,107 @@ async def share_printers(request: web.Request) -> web.Response:
     return web.json_response({"added": added})
 
 
+# --- LaneTag Stations -----------------------------------------------------------
+
+def _stations(app: web.Application) -> list:
+    return app[STORE].config.setdefault("stations", [])
+
+
+def _station(request: web.Request) -> Tuple[Dict[str, Any], st.Station]:
+    sid = request.match_info["sid"]
+    for s_ in _stations(request.app):
+        if s_["id"] == sid:
+            pw = request.app[STORE].secrets.get("station:" + sid, {}).get("password", "")
+            return s_, st.Station(request.app[SESSION], s_["host"], pw)
+    raise web.HTTPNotFound(text="no such Station")
+
+
+def _public_station(app: web.Application, s_: Dict[str, Any]) -> Dict[str, Any]:
+    return {**s_, "password_set": bool(app[STORE].secrets.get("station:" + s_["id"], {}).get("password"))}
+
+
+async def stations_list(request: web.Request) -> web.Response:
+    return web.json_response({"stations": [_public_station(request.app, s_) for s_ in _stations(request.app)]})
+
+
+async def station_save(request: web.Request) -> web.Response:
+    """{id?, name, host, password?}: add or change a Station; it must answer as one."""
+    store = request.app[STORE]
+    data = await _body(request)
+    try:
+        host = st.clean_host(data.get("host"))
+    except ValueError as e:
+        return _err(400, str(e))
+    sid = str(data.get("id") or "")
+    old = next((s_ for s_ in _stations(request.app) if s_["id"] == sid), None) if sid else None
+    if sid and old is None:
+        return _err(404, "no such Station")
+    pw = data.get("password")
+    password = (pw if pw is not None else
+                store.secrets.get("station:" + sid, {}).get("password", "") if sid else "")
+    try:
+        status = await st.Station(request.app[SESSION], host, password or "").status()
+    except st.StationError as e:
+        return _err(409, str(e))
+    import uuid
+    s_ = old or {"id": uuid.uuid4().hex[:8]}
+    s_.update(host=host, name=str(data.get("name") or "").strip()[:60] or status.get("device") or host)
+    if old is None:
+        _stations(request.app).append(s_)
+    sec = store.secrets.setdefault("station:" + s_["id"], {})
+    if pw is not None:
+        if pw:
+            sec["password"] = str(pw)
+        else:
+            sec.pop("password", None)
+    if not sec:
+        store.secrets.pop("station:" + s_["id"], None)
+    store.save()
+    return web.json_response({"station": _public_station(request.app, s_), "status": status})
+
+
+async def station_delete(request: web.Request) -> web.Response:
+    s_, _ = _station(request)
+    store = request.app[STORE]
+    store.config["stations"] = [x for x in _stations(request.app) if x["id"] != s_["id"]]
+    store.secrets.pop("station:" + s_["id"], None)
+    store.save()
+    return web.json_response({"ok": True})
+
+
+async def station_status(request: web.Request) -> web.Response:
+    _, client = _station(request)
+    try:
+        return web.json_response(await client.status())
+    except st.StationError as e:
+        return _err(e.status, str(e))
+
+
+async def station_slots(request: web.Request) -> web.Response:
+    _, client = _station(request)
+    q = {"printer": request.query["printer"]} if request.query.get("printer", "").isdigit() else None
+    try:
+        code, data = await client.call("GET", "/api/slots", query=q)
+    except st.StationError as e:
+        return _err(e.status, str(e))
+    return web.json_response(data if data is not None else {"ok": False, "error": f"HTTP {code}"}, status=code)
+
+
+async def station_action(request: web.Request) -> web.Response:
+    """POST /api/stations/{sid}/{action}: a Scan-tab button, passed on as is."""
+    _, client = _station(request)
+    action = request.match_info["action"]
+    body = await _body(request)
+    why = st.check_action(action, body)
+    if why:
+        return _err(403, why)
+    try:
+        code, data = await client.call("POST", "/api/" + action, body)
+    except st.StationError as e:
+        return _err(e.status, str(e))
+    return web.json_response(data if data is not None else {"ok": code == 200}, status=code)
+
+
 # --- Spoolman -------------------------------------------------------------------
 
 def _spoolman_view(app: web.Application) -> Dict[str, Any]:
@@ -745,6 +847,12 @@ def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool =
     r.add_delete("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
     r.add_post("/api/pages/paired/{page}/grants", pages_grants)
     r.add_post("/api/printers/share", share_printers)
+    r.add_get("/api/stations", stations_list)
+    r.add_post("/api/stations", station_save)
+    r.add_post("/api/stations/{sid}/delete", station_delete)
+    r.add_get("/api/stations/{sid}/status", station_status)
+    r.add_get("/api/stations/{sid}/slots", station_slots)
+    r.add_post("/api/stations/{sid}/{action}", station_action)
     r.add_get("/api/spoolman", spoolman_get)
     r.add_get("/api/spoolman/candidates", spoolman_candidates)
     r.add_post("/api/spoolman", spoolman_set)

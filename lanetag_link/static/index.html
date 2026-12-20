@@ -88,7 +88,12 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
 <div id="pairBanners"></div>
 <section id="scan" class="on">
   <div class="card">
-    <label for="target" style="margin-top:0">Send scans to</label>
+    <div id="sourceRow" hidden>
+      <label for="source" style="margin-top:0">Reader</label>
+      <select id="source"></select>
+      <div class="hint" id="sourceHint"></div>
+    </div>
+    <label for="target" id="targetLabel" style="margin-top:0">Send scans to</label>
     <select id="target"></select>
     <div class="hint" id="targetHint"></div>
   </div>
@@ -140,6 +145,18 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
     </div>
     <div class="msg hidden" id="printersMsg"></div>
     <div class="hint">Printer names come from Fluidd, else Mainsail, else the name entered here. <b>Access</b> shows whether the printer's Moonraker lets Link in, and whether it lets the web pages under Settings call it from a browser; <b>Fix access</b> shows the change to its config before making it.</div>
+  </div>
+  <div class="card">
+    <h2>LaneTag Stations</h2>
+    <div id="stationList"></div>
+    <div class="grid">
+      <div><label for="stName">Name (empty: the Station's own)</label><input id="stName"></div>
+      <div><label for="stHost">Address</label><input id="stHost" placeholder="e.g. 192.168.1.156 or lanetag-a1b2.local"></div>
+      <div><label for="stPass">Page password (if it has one)</label><input id="stPass" type="password" autocomplete="off"></div>
+    </div>
+    <div class="actions"><button class="btn primary" id="stSave">Add Station</button><button class="btn hidden" id="stCancelEdit">Cancel</button></div>
+    <div class="msg hidden" id="stMsg"></div>
+    <div class="hint">A LaneTag Station Wi-Fi on the network shows on the Scan tab here (pick it under Reader): its scans, slots and scale, with all its printer methods. The Station keeps its own printers and settings; change those on its own page.</div>
   </div>
   <div class="card">
     <h2>Spoolman</h2>
@@ -309,6 +326,7 @@ function renderHeader() {
 
 // --- scan tab ---------------------------------------------------------------
 function renderTarget() {
+  if (SRC !== "local") return stTarget();
   const sel = $("target");
   const opts = `<option value="">Nowhere: just read tags</option>` +
     printers.filter(p => p.kind === "moonraker").map(p => `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(describePrinter(p))}</option>`).join("");
@@ -323,6 +341,7 @@ function renderTarget() {
     "This printer has no LaneTag for Klipper: Link can send scans only to printers that have it, for now.";
 }
 $("target").onchange = async () => {
+  if (SRC !== "local") { try { await stApi("active", {printer: +$("target").value}); } catch (e) { setStatus($("scanStatus"), e.message, false); } return pollStation(); }
   try { rd.target = (await api("api/target", {printer: $("target").value, slot: 0})).target; } catch (e) { setStatus($("scanStatus"), e.message, false); }
   renderTarget(); loadSlots(true);
 };
@@ -347,6 +366,7 @@ function scanStatus(s) {
   return [`${name} ${OUTCOME[t.outcome] || t.outcome}` + (extra ? ` (${extra})` : ""), t.outcome === "prompt" ? undefined : false];
 }
 function renderScan() {
+  if (SRC !== "local") return stScan();
   const s = current(), f = (s && s.filament) || {}, ps = (s && s.sent && s.sent.scan) || {};
   const color = f.color ? "#" + f.color : ps.color ? "#" + ps.color : "";
   $("swatch").style.background = color || "";
@@ -380,6 +400,7 @@ function renderScan() {
   $("rescan").disabled = rd.reader.state !== "connected";
 }
 function renderSlots() {
+  if (SRC !== "local") return stSlotsRender();
   const el = $("slots"), hint = $("slotsHint"), p = targetPrinter(), s = current();
   if (!p) { el.innerHTML = ""; hint.textContent = ""; return; }
   const sl = slots[p.id];
@@ -430,18 +451,20 @@ async function assign(slot) {
   busy = false; renderScan(); loadSlots(true);
 }
 $("cancel").onclick = async () => {
+  if (SRC !== "local") return stDo("cancel", {printer: stat ? stat.active : 0});
   const s = current();
   try { await api(`api/printers/${s.sent.printer}/cancel`, {}); Object.assign(s.sent, {outcome: "refused", message: "cancelled"}); }
   catch (e) { setStatus($("scanStatus"), e.message, false); return; }
   renderScan(); renderSlots();
 };
-$("resend").onclick = async () => { try { await api(`api/scans/${current().id}/resend`, {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
-$("rescan").onclick = async () => { try { await api("api/rescan", {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
-$("clearScan").onclick = () => { cleared = scans[0] ? scans[0].id : 0; renderScan(); renderSlots(); renderScale(); };
+$("resend").onclick = async () => { if (SRC !== "local") return stDo("resend", {printer: stat ? stat.active : 0}); try { await api(`api/scans/${current().id}/resend`, {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
+$("rescan").onclick = async () => { if (SRC !== "local") return stDo("rescan", {}); try { await api("api/rescan", {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
+$("clearScan").onclick = () => { if (SRC !== "local") return stDo("clear", {}); cleared = scans[0] ? scans[0].id : 0; renderScan(); renderSlots(); renderScale(); };
 
 // The scale: the scale-only Bridge when one is open, else the reader's own.
 function activeScale() { return rd.scale_reader && rd.scale_reader.state !== "closed" ? rd.scale_reader.scale : rd.reader.scale; }
 function renderScale() {
+  if (SRC !== "local") return stScale();
   const sc = activeScale();
   $("scaleCard").classList.toggle("hidden", !sc);
   if (!sc) return;
@@ -466,18 +489,220 @@ function renderScale() {
   $("scaleUndo").classList.toggle("hidden", !(s && s.weight && s.weight.can_undo));
 }
 async function scaleAction(body) {
+  if (SRC !== "local") return stDo("scale", body, $("scaleMsg"));
   try { await api("api/scale", body); setStatus($("scaleMsg"), ""); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 }
 $("scaleTare").onclick = () => scaleAction({tare: true});
 $("scaleCalibrate").onclick = () => scaleAction({calibrate: +$("scaleKnown").value});
 $("scaleUndo").onclick = async () => {
+  if (SRC !== "local") return confirm("Undo the weight sent for this scan? Spoolman gets back the amount the spool had before it.") && stDo("scale", {undo: true}, $("scaleMsg"));
   const s = current();
   if (!confirm(`Undo the weight sent for ${s.spool ? s.spool.title : "this spool"}? Spoolman gets back the amount it had before this scan.`)) return;
   try { await api(`api/scans/${s.id}/undo_weight`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 };
 $("scaleSend").onclick = async () => {
+  if (SRC !== "local") return stDo("scale", {send: true}, $("scaleMsg"));
   try { await api(`api/scans/${current().id}/weigh`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 };
+
+
+// --- LaneTag Stations: the Scan tab for a Station on the network --------------
+// The same cards as the Station's own page, filled from its /api/status through
+// Link (api/stations/<id>/...), with the Station page's rules and wording.
+let SRC = "local", STATIONS = [], stat = null, stErr = "", stSlots = null, stSlotsKey = "", stTimer = null, stBusy = false;
+const stOf = () => STATIONS.find(x => x.id === SRC);
+const stApi = (path, body) => api(`api/stations/${SRC}/${path}`, body);
+async function stDo(action, body, msgEl) {
+  try { const r = await stApi(action, body); if (r && r.message) setStatus(msgEl || $("scanStatus"), r.message, r.ok); }
+  catch (e) { setStatus(msgEl || $("scanStatus"), e.message, false); }
+  pollStation();
+}
+function renderSource() {
+  const opts = (READERS ? [["local", "This computer"]] : []).concat(STATIONS.map(x => [x.id, x.name + " (LaneTag Station)"]));
+  const sel = $("source"), html = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+  if (sel.dataset.opts !== html) { sel.innerHTML = html; sel.dataset.opts = html; }
+  sel.value = SRC;
+  $("sourceRow").hidden = opts.length < 2;
+  $("targetLabel").style.marginTop = opts.length < 2 ? "0" : "";
+  const x = stOf();
+  $("sourceHint").innerHTML = !x ? "" : stErr ? esc(stErr) :
+    stat ? `${esc(stat.product || "LaneTag Station")} ${esc(stat.version || "")} · ${esc(stat.reader ? stat.reader.name : "")}${stat.reader && !stat.reader.ok ? " (not working)" : ""} · <a href="http://${esc(x.host)}/" target="_blank" rel="noopener">its own page</a>` : "Asking the Station…";
+}
+function chooseSource(v) {
+  SRC = STATIONS.some(x => x.id === v) ? v : READERS ? "local" : (STATIONS[0] || {}).id || "local";
+  try { localStorage.setItem("lanetag-link.source", SRC); } catch (e) {}
+  stat = null; stErr = ""; stSlots = null; stSlotsKey = "";
+  clearInterval(stTimer);
+  if (SRC !== "local") { pollStation(); stTimer = setInterval(pollStation, 1500); }
+  renderAll();
+  if (SRC === "local") loadSlots(true);
+}
+$("source").onchange = () => chooseSource($("source").value);
+async function pollStation() {
+  const id = SRC;
+  if (id === "local") return;
+  try { const r = await stApi("status"); if (SRC !== id) return; stat = r; stErr = ""; }
+  catch (e) { if (SRC !== id) return; stErr = e.message; }
+  renderSource(); renderTarget(); renderScan(); renderSlots(); renderScale();
+  stLoadSlots(false);
+}
+const stPrinter = () => stat && stat.printers ? stat.printers[stat.active] : null;
+function stTarget() {
+  const sel = $("target"), ps = (stat && stat.printers) || [];
+  const opts = ps.map((p, i) => `<option value="${i}">${esc(p.name)} — ${esc(describePrinter(p))}</option>`).join("") || "<option>No printers on this Station yet</option>";
+  if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
+  sel.disabled = !ps.length;
+  if (document.activeElement !== sel && stat) sel.value = String(stat.active);
+  const p = stPrinter();
+  const label = n => ((stSlots && stSlots.slots) || []).find(x => x.slot === n)?.label || "slot " + n;
+  $("targetHint").textContent = !stat ? "" : !p ? "Add printers on the Station's own page." :
+    p.slot ? `This reader is fixed to ${label(p.slot)}: scans go straight into it.` :
+    p.method === "ff_nfc" ? "Scans go straight to the printer, which asks for the slot on its screen." :
+    "Keep this page open: after each scan, pick the slot below. This printer's screen cannot ask, and nothing is set until you do. To skip this, click a slot below to send every scan there.";
+}
+function stScan() {
+  const s = stat && stat.scan, f = (s && s.filament) || {};
+  const color = f.color ? "#" + f.color : "";
+  $("swatch").style.background = color || "";
+  if (!s) {
+    $("scanTitle").textContent = "Waiting for a tag";
+    $("scanSub").textContent = "Hold a spool's tag on the Station's reader.";
+    $("chips").innerHTML = "";
+    setStatus($("scanStatus"), "");
+  } else {
+    $("scanTitle").textContent = s.printer_title || f.title || "Tag " + s.uid;
+    $("scanSub").textContent = `${s.describe} · ${s.age < 60 ? s.age + " s" : Math.round(s.age / 60) + " min"} ago`;
+    const chips = [];
+    chips.push(f.format ? f.format + " tag" : "Format decoded on the printer only");
+    if (f.material) chips.push(f.material + (f.modifiers ? " " + f.modifiers : ""));
+    if (color) chips.push(color.toUpperCase());
+    if (f.nozzle_min || f.nozzle_max) chips.push("Nozzle " + [f.nozzle_min, f.nozzle_max].filter(Boolean).join("–") + " °C");
+    if (f.bed_temp) chips.push("Bed " + f.bed_temp + " °C");
+    if (f.weight) chips.push(f.weight + " g");
+    if (s.printer_spool || f.spool_id) chips.push("Spoolman #" + (s.printer_spool || f.spool_id));
+    $("chips").innerHTML = chips.map(c => `<span class="chip">${esc(c)}</span>`).join("");
+    setStatus($("scanStatus"), s.status, s.status ? s.ok : undefined);
+  }
+  const p = stPrinter();
+  $("resend").classList.toggle("hidden", !(s && p && p.method === "ff_nfc"));
+  $("cancel").classList.toggle("hidden", !(s && s.waiting));
+  $("clearScan").classList.toggle("hidden", !s);
+  $("rescan").disabled = !(stat && stat.reader && stat.reader.ok);
+}
+async function stLoadSlots(force) {
+  if (!stat) return;
+  const key = SRC + ":" + stat.active + ":" + (stat.scan ? stat.scan.id + ":" + stat.scan.status : 0);
+  if (!force && key === stSlotsKey) return;
+  stSlotsKey = key;
+  if (!stat.printers || !stat.printers.length) { stSlots = null; renderSlots(); return; }
+  try { stSlots = await api(`api/stations/${SRC}/slots?printer=${stat.active}`); } catch (e) { stSlots = {ok: false, error: e.message}; }
+  renderSlots(); renderTarget();
+}
+function stSlotsRender() {
+  const el = $("slots"), hint = $("slotsHint"), p = stPrinter(), s = stat && stat.scan;
+  if (!p) { el.innerHTML = ""; hint.textContent = ""; return; }
+  if (!stSlots) { el.innerHTML = ""; hint.textContent = "Loading slots…"; return; }
+  if (!stSlots.ok) { el.innerHTML = ""; hint.textContent = "Printer: " + (stSlots.error || "not reachable"); return; }
+  const w = s && s.waiting, next = p.slot, list = stSlots.slots || [];
+  const nextName = next && list.find(x => x.slot === next);
+  hint.textContent = w ? "Click a slot to put this spool in it." :
+    p.model === "spoolman" ? "Every scan is looked up in Spoolman." :
+    nextName && list.length === 1 ? `Every scan goes into ${nextName.label}, the printer's only one.` :
+    nextName ? `The next scan goes into ${nextName.label}. Click another ${p.model === U1 ? "head" : "slot, or Ask,"} to change that.` :
+    "The printer asks where each scan goes. Click a slot to send every scan there instead.";
+  const mark = on => on && !w ? "<br><em>next scan</em>" : "";
+  const ask = p.method === "ff_nfc" ? "on the printer's screen" : "on this page";
+  const tiles = w || p.model === U1 || list.length === 1 ? [] :
+    [`<button class="slot${next ? "" : " next"}" data-slot="0" ${stBusy ? "disabled" : ""}><i class="q">?</i><div><b>Ask</b><span>${ask}${mark(!next)}</span></div></button>`];
+  for (const x of list) {
+    const c = x.color ? `background:#${esc(x.color)}` : "";
+    const what = p.model === "spoolman" ? "version " + x.material :
+      [x.material && x.material !== "?" ? x.material : "", x.loaded ? "loaded" : "empty"].filter(Boolean).join(" · ");
+    const on = x.slot === next;
+    tiles.push(`<button class="slot${on && !w ? " next" : ""}" data-slot="${x.slot}" ${stBusy ? "disabled" : ""}><i style="${c}"></i><div><b>${esc(x.label)}</b><span>${esc(what)}${mark(on)}</span></div></button>`);
+  }
+  el.innerHTML = tiles.join("");
+  el.querySelectorAll("button").forEach(b => b.onclick = async () => {
+    stBusy = true; stSlotsRender();
+    if (w) setStatus($("scanStatus"), "Sending…");
+    try {
+      const r = await stApi(w ? "assign" : "fixed_slot", {printer: stat.active, slot: +b.dataset.slot});
+      if (w) setStatus($("scanStatus"), r.message || r.error, r.ok);
+    } catch (e) { setStatus($("scanStatus"), e.message, false); }
+    stBusy = false; stSlotsKey = ""; pollStation();
+  });
+}
+function stScale() {
+  const sc = stat && stat.scale;
+  $("scaleCard").classList.toggle("hidden", !sc || !sc.enabled);
+  if (!sc || !sc.enabled) return;
+  const on = sc.state === "connected", has = on && sc.grams !== undefined, name = sc.device || sc.name || "the scale";
+  const fam = sc.family && sc.family !== name ? " (" + sc.family + ")" : "";
+  const hx = sc.source === "hx711";
+  $("scaleCal").classList.toggle("hidden", !hx);
+  $("scaleWeight").textContent = has ? sc.grams + " g" : "–";
+  $("scaleState").textContent = hx ?
+    (sc.state === "no_answer" ? "No answer from the HX711 (" + sc.pins + "); check its wiring" : sc.state !== "connected" ? "HX711: " + (sc.error || "off")
+      : !sc.calibrated ? "HX711 (" + sc.pins + "): not calibrated yet; Tare with the pan empty, then Calibrate with a known weight"
+      : "HX711" + (has ? (sc.settled ? ", settled" : ", settling...") : "")) :
+    on ? name + fam + (has ? (sc.settled ? ", settled" : ", settling...") : sc.needs_zero ? ": zero not known yet; empty the pan and wait, or press Pan is empty" : ", waiting for a weight")
+    : sc.state === "connecting" ? "Connecting to " + name + "..."
+    : "Looking for " + name + "; switch it on" + (sc.error ? " (" + sc.error + ")" : "");
+  $("scaleSend").disabled = !has || !sc.settled || sc.grams <= 0 || !stat.scan;
+  $("scaleSend").title = "";
+  $("scaleTare").textContent = sc.family === "AiLink" ? "Pan is empty" : "Tare";
+  $("scaleTare").disabled = !sc.can_tare;
+  $("scaleUndo").classList.toggle("hidden", !sc.can_undo);
+}
+
+// Stations on the Printers tab
+let stEditing = null;
+function renderStations() {
+  $("stationList").innerHTML = STATIONS.length ? STATIONS.map(x =>
+    `<div class="found"><div><b>${esc(x.name)}</b><span class="muted">${esc(x.host)}${x.password_set ? " · page password saved" : ""} · <a href="http://${esc(x.host)}/" target="_blank" rel="noopener">its own page</a></span></div>
+      <button class="btn" data-st-edit="${esc(x.id)}">Edit</button><button class="btn danger" data-st-rm="${esc(x.id)}">Remove</button></div>`).join("")
+    : `<div class="hint">No Stations yet.</div>`;
+  document.querySelectorAll("[data-st-edit]").forEach(b => b.onclick = () => {
+    stEditing = STATIONS.find(x => x.id === b.dataset.stEdit);
+    $("stName").value = stEditing.name; $("stHost").value = stEditing.host; $("stPass").value = "";
+    $("stPass").placeholder = stEditing.password_set ? "(saved; type to replace)" : "";
+    $("stSave").textContent = "Save Station"; $("stCancelEdit").classList.remove("hidden");
+  });
+  document.querySelectorAll("[data-st-rm]").forEach(b => b.onclick = async () => {
+    const x = STATIONS.find(y => y.id === b.dataset.stRm);
+    if (!confirm(`Remove ${x.name} from Link? (Nothing on the Station changes.)`)) return;
+    try { await api(`api/stations/${x.id}/delete`, {}); } catch (e) { setStatus($("stMsg"), e.message, false); }
+    loadStations();
+  });
+}
+function stFormReset() { stEditing = null; $("stName").value = $("stHost").value = $("stPass").value = ""; $("stPass").placeholder = ""; $("stSave").textContent = "Add Station"; $("stCancelEdit").classList.add("hidden"); }
+$("stCancelEdit").onclick = stFormReset;
+$("stSave").onclick = async () => {
+  const body = {name: $("stName").value.trim(), host: $("stHost").value.trim()};
+  if (stEditing) body.id = stEditing.id;
+  if ($("stPass").value || !stEditing) body.password = $("stPass").value;
+  const added = !stEditing;
+  setStatus($("stMsg"), "Asking the Station…");
+  try {
+    const r = await api("api/stations", body);
+    setStatus($("stMsg"), `${r.station.name}: ${r.status.product || "LaneTag Station"} ${r.status.version || ""}, ${r.status.printers.length} printer(s)`, true);
+    stFormReset(); await loadStations();
+    if (added && SRC === "local" && !READERS) chooseSource(r.station.id);
+  } catch (e) { setStatus($("stMsg"), e.message, false); }
+};
+async function loadStations() {
+  try { STATIONS = (await api("api/stations")).stations; } catch (e) { STATIONS = []; }
+  renderStations(); updateScanTab();
+  if (SRC !== "local" && !STATIONS.some(x => x.id === SRC)) chooseSource("local");
+  else if (SRC === "local" && !READERS && STATIONS.length) chooseSource(STATIONS[0].id);
+  renderSource();
+}
+// The Scan tab shows when this computer has readers or a Station is set up.
+function updateScanTab() {
+  const any = READERS || STATIONS.length > 0;
+  document.querySelector('nav button[data-tab="scan"]').hidden = !any;
+  if (!any && $("scan").classList.contains("on")) showTab("printers");
+}
 
 // --- printers tab -------------------------------------------------------------
 function accessChips(p) {
@@ -702,9 +927,11 @@ let READERS = true;
 function applyReaders(on) {
   READERS = on;
   $("readersOn").checked = on;
-  document.querySelector('nav button[data-tab="scan"]').hidden = !on;
   for (const id of ["readerCard", "scaleSetCard", "readerPill"]) $(id).hidden = !on;
-  if (!on) { $("scalePill").classList.add("hidden"); if ($("scan").classList.contains("on")) showTab("printers"); }
+  if (!on) $("scalePill").classList.add("hidden");
+  updateScanTab();
+  if (!on && SRC === "local" && STATIONS.length) chooseSource(STATIONS[0].id);
+  else if (on && SRC === "local") renderSource();
 }
 $("readersOn").onchange = async () => {
   try { const s = await api("api/settings", {readers: $("readersOn").checked}); applyReaders(s.readers); setStatus($("readersMsg"), "Saved", true); loadReaders(); }
@@ -760,7 +987,7 @@ $("savePages").onclick = async () => {
 };
 
 // --- live updates -------------------------------------------------------------
-function renderAll() { renderHeader(); renderTarget(); renderScan(); renderSlots(); renderScale(); renderPorts(); }
+function renderAll() { renderHeader(); renderSource(); renderTarget(); renderScan(); renderSlots(); renderScale(); renderPorts(); }
 async function loadReaders() { Object.assign(rd, await api("api/readers")); renderAll(); loadSlots(true); }
 function listen() {
   const es = new EventSource("api/events");
@@ -782,6 +1009,7 @@ loadStatus();
 loadSpoolman();
 loadPrinters().then(() => { printers.filter(p => p.kind === "moonraker").forEach(p => checkOne(p.id)); loadReaders(); });
 loadScans(); listen(); pollFind(); loadPages();
+loadStations().then(() => { let v = ""; try { v = localStorage.getItem("lanetag-link.source") || ""; } catch (e) {} if (v && v !== SRC) chooseSource(v); });
 </script>
 </body>
 </html>

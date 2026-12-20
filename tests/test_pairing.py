@@ -140,3 +140,38 @@ async def test_only_allowed_pages_may_frame_links_page(client):
     assert "X-Frame-Options" not in r.headers
     r = await client.get("/api/scans", headers=HOST)
     assert r.headers["X-Frame-Options"] == "DENY"
+
+
+async def test_tools_reach_shared_printers_by_address(client):
+    async def moonraker(request):
+        if request.path.startswith("/server/files/config/"):
+            return web.Response(text="[layout]\nwidgets: a,b\n", content_type="text/plain")
+        return web.json_response({"result": {"path": request.path}})
+
+    fake = web.Application()
+    fake.router.add_get("/{tail:.*}", moonraker)
+    server = TestServer(fake)
+    await server.start_server()
+    try:
+        _, got = await pair(client)
+        auth = {**FROM_PEG, "Authorization": "Bearer " + got["token"]}
+        via = f"/api/via/127.0.0.1/{server.port}"
+        r = await client.get(via + "/server/info", headers=auth)
+        assert r.status == 404  # not on Link's list yet
+        share = {"printers": [{"name": "Bench", "url": f"http://127.0.0.1:{server.port}"},
+                              {"name": "bad", "url": "file:///etc/passwd"}]}
+        r = await client.post("/api/printers/share", headers=auth, json=share)
+        assert [p["name"] for p in (await r.json())["added"]] == ["Bench"]
+        r = await client.post("/api/printers/share", headers=auth, json=share)
+        assert (await r.json())["added"] == []  # nothing twice
+        r = await client.get(via + "/server/info", headers=auth)
+        assert r.status == 200 and (await r.json())["result"]["path"] == "/server/info"
+        assert r.headers["Access-Control-Allow-Origin"] == PEG
+        r = await client.get(via + "/server/files/config/helixscreen/settings.json", headers=auth)
+        assert r.status == 200 and "widgets" in await r.text() and r.content_type == "text/plain"
+        r = await client.get(via + "/server/files/config/../moonraker.conf", headers=auth)
+        assert r.status in (403, 404)
+        r = await client.get(via + "/printer/gcode/script?script=G28", headers=auth)
+        assert r.status == 403
+    finally:
+        await server.close()

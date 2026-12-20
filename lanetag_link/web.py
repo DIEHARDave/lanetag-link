@@ -34,8 +34,13 @@ PROXY_PATHS = {
     "printer/objects/query", "printer/objects/list", "printer/info", "server/info",
     "server/database/item", "server/webcams/list", "server/gcode_store", "server/files/list",
     "server/files/directory", "server/files/metadata", "server/history/list", "server/spoolman/spool_id",
-    "machine/update/status", "machine/system_info",
+    "machine/update/status", "machine/system_info", "server/config", "server/files/roots",
+    "server/paxx_settings/list", "server/paxx_settings/updates", "server/flsun_plugins/list",
 }
+# Reads of files in the printer's config folder (HelixScreen settings, plugin
+# configs): the same any device on the printer's network can read from
+# Moonraker. Passed on as they are, not only JSON.
+PROXY_PREFIXES = ("server/files/config/",)
 # Database namespaces the proxy reads: the web UIs' names and settings, lane
 # data, and the tools' own. Others may hold things a web page shouldn't see.
 PROXY_NAMESPACES = {"fluidd", "mainsail", "lane_data", "helix", "helix_plugin_manager", "lanetag_klipper",
@@ -374,23 +379,76 @@ async def pages_remove(request: web.Request) -> web.Response:
     return await pages_list(request)
 
 
-async def proxy(request: web.Request) -> web.Response:
-    """GET /api/printers/{pid}/moonraker/{path}?...: a read from the printer's
-    Moonraker, for a paired page. Only PROXY_PATHS, only printers on the list."""
-    p = _printer(request)
-    path = request.match_info["path"].strip("/")
-    if path not in PROXY_PATHS:
-        return _err(403, f"Link doesn't pass {path} on")
-    if path == "server/database/item" and request.query.get("namespace") not in PROXY_NAMESPACES:
-        return _err(403, "Link doesn't pass that database namespace on")
+def _proxy_allowed(path: str, query) -> Optional[str]:
+    """None when Link passes this read on, else why not."""
+    if path not in PROXY_PATHS and not path.startswith(PROXY_PREFIXES):
+        return f"Link doesn't pass {path} on (paired pages get a fixed set of reads)"
+    if ".." in path.split("/"):
+        return "no .. in paths"
+    if path == "server/database/item" and query.get("namespace") not in PROXY_NAMESPACES:
+        return "Link doesn't pass that database namespace on"
+    return None
+
+
+async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.StreamResponse:
+    """A GET from the printer's Moonraker, answered as Moonraker answered it."""
+    path = path.strip("/")
+    why = _proxy_allowed(path, request.query)
+    if why:
+        return _err(403, why)
     query = [(k, v) for k, v in request.query.items() if k != "token"]
-    mr = Moonraker(request.app[SESSION], p["host"], int(p.get("moonraker_port") or 7125),
-                   request.app[STORE].secret(p["id"], "api_key"))
+    url = f"http://{p['host']}:{int(p.get('moonraker_port') or 7125)}/{path}" + ("?" + urlencode(query) if query else "")
+    key = request.app[STORE].secret(p["id"], "api_key")
     try:
-        status, body, _ = await mr.request("GET", "/" + path + ("?" + urlencode(query) if query else ""))
-    except MoonrakerError as e:
-        return _err(502, str(e))
-    return web.json_response(body if body is not None else {"error": f"HTTP {status}"}, status=status)
+        async with request.app[SESSION].get(url, headers={"X-Api-Key": key} if key else {},
+                                            timeout=aiohttp.ClientTimeout(total=15, connect=3)) as r:
+            body = await r.read()
+            return web.Response(body=body, status=r.status,
+                                content_type=(r.content_type or "application/octet-stream"),
+                                charset=r.charset)
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+        return _err(502, f"no answer from {p['host']}: {e.__class__.__name__}")
+
+
+async def proxy(request: web.Request) -> web.StreamResponse:
+    """GET /api/printers/{pid}/moonraker/{path}?...: a read from the printer's
+    Moonraker, for a paired page. Only allowed reads, only printers on the list."""
+    return await _proxy_to(request, _printer(request), request.match_info["path"])
+
+
+async def proxy_via(request: web.Request) -> web.StreamResponse:
+    """GET /api/via/{host}/{port}/{path}: the same, by the printer's address,
+    for tools that know printers by their Moonraker URL. The printer must be
+    on Link's list (Pegboard shares its list: /api/printers/share)."""
+    host, port = request.match_info["host"].lower(), int(request.match_info["port"])
+    for p in request.app[STORE].printers:
+        if p.get("host", "").lower() == host and int(p.get("moonraker_port") or 7125) == port:
+            return await _proxy_to(request, p, request.match_info["path"])
+    return _err(404, f"{host}:{port} is not on LaneTag Link's printer list")
+
+
+async def share_printers(request: web.Request) -> web.Response:
+    """POST /api/printers/share {"printers": [{name, url}]}: a paired page's
+    printers (Pegboard's list), added to Link's by address only: never SSH,
+    keys or anything else, and nothing is removed or renamed."""
+    from urllib.parse import urlsplit
+    store = request.app[STORE]
+    data = await _body(request)
+    have = {(p.get("host", "").lower(), int(p.get("moonraker_port") or 7125)) for p in store.printers}
+    added = []
+    for item in (data.get("printers") or [])[:100]:
+        try:
+            u = urlsplit(str(item.get("url") or ""))
+            host, port = (u.hostname or "").lower(), u.port or 7125
+        except ValueError:
+            continue
+        if u.scheme != "http" or not host or (host, port) in have:
+            continue
+        p = store.upsert_printer({"name": str(item.get("name") or host)[:60], "host": host,
+                                  "moonraker_port": port, "kind": "moonraker"})
+        have.add((host, port))
+        added.append(store.public_printer(p))
+    return web.json_response({"added": added})
 
 
 # --- Spoolman -------------------------------------------------------------------
@@ -599,6 +657,8 @@ def make_app(store: Store, port: int, open_reader: bool = True) -> web.Applicati
     r.add_post("/api/pages/{rid}/answer", pages_answer)
     r.add_post("/api/pages/paired/{page}/remove", pages_remove)
     r.add_get("/api/printers/{pid}/moonraker/{path:.+}", proxy)
+    r.add_get("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
+    r.add_post("/api/printers/share", share_printers)
     r.add_get("/api/spoolman", spoolman_get)
     r.add_get("/api/spoolman/candidates", spoolman_candidates)
     r.add_post("/api/spoolman", spoolman_set)

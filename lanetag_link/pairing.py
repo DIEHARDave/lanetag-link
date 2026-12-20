@@ -35,6 +35,8 @@ PAGE_ROUTES = {
     ("GET", "/api/spoolman"),
     ("GET", "/api/printers/{pid}/slots"),
     ("GET", "/api/printers/{pid}/moonraker/{path}"),
+    ("GET", "/api/via/{host}/{port}/{path}"),
+    ("POST", "/api/printers/share"),
     ("POST", "/api/target"),
     ("POST", "/api/printers/{pid}/assign"),
     ("POST", "/api/printers/{pid}/cancel"),

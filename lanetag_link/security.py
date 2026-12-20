@@ -7,19 +7,31 @@ use it through the user's browser:
   reach it at all.
 - Every request's Host must be one of Link's own names. That stops DNS
   rebinding, where a hostile site points its own name at 127.0.0.1.
-- A request with an Origin header must come from Link's own page. Link
-  sends no CORS headers, so other pages can't read its answers either.
+- Link's own page (no Origin, or Link's own origin) may do everything.
+- Other pages: only origins under Settings > Web pages that may use Link,
+  and only after pairing (pairing.py). They send their token as
+  "Authorization: Bearer ..." (or ?token= on GET, for EventSource), and get
+  CORS answers for their origin only. A paired page may use the routes in
+  pairing.PAGE_ROUTES and nothing else.
 - Requests that change things must be JSON, which a plain HTML form can't
-  send.
+  send (and which makes the browser ask first, with a CORS preflight).
 """
 
 from __future__ import annotations
 
-from typing import Iterable, Set
+from typing import Callable, Iterable, Optional, Set
 
 from aiohttp import web
 
+from .pairing import PAGE_ROUTES, PAIR_ROUTES, Pairing
+
 LOCAL_NAMES = ("localhost", "127.0.0.1", "[::1]")
+
+# Per-request values: the allowed page's origin (for add_cors) and the paired
+# page making the request. web.RequestKey where this aiohttp has it.
+_key = getattr(web, "RequestKey", None)
+CORS_ORIGIN = _key("cors_origin", str) if _key else "cors_origin"
+PAGE = _key("page", dict) if _key else "page"
 
 
 def allowed_hosts(port: int, extra: Iterable[str] = ()) -> Set[str]:
@@ -30,9 +42,39 @@ def allowed_hosts(port: int, extra: Iterable[str] = ()) -> Set[str]:
     return hosts
 
 
-def make_middleware(port: int, extra_hosts: Iterable[str] = ()):
+def _cors(resp: web.StreamResponse, origin: str) -> None:
+    resp.headers["Access-Control-Allow-Origin"] = origin
+    resp.headers["Vary"] = "Origin"
+
+
+async def add_cors(request: web.Request, response: web.StreamResponse) -> None:
+    """on_response_prepare: CORS headers for an allowed page, on every answer
+    (streams and raised errors included), set before the headers go out."""
+    origin = request.get(CORS_ORIGIN)
+    if origin:
+        _cors(response, origin)
+
+
+def _route(request: web.Request) -> str:
+    resource = request.match_info.route.resource
+    return resource.canonical if resource is not None else ""
+
+
+def _token(request: web.Request) -> str:
+    auth = request.headers.get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    if request.method == "GET":
+        return request.query.get("token", "")
+    return ""
+
+
+def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_hosts: Iterable[str] = ()):
     hosts = allowed_hosts(port, extra_hosts)
-    origins = {f"http://{h}" for h in hosts}
+    own = {f"http://{h}" for h in hosts}
+
+    def deny(status: int, text: str) -> web.Response:
+        return web.json_response({"error": text}, status=status)
 
     @web.middleware
     async def guard(request: web.Request, handler):
@@ -40,8 +82,30 @@ def make_middleware(port: int, extra_hosts: Iterable[str] = ()):
         if host not in hosts:
             return web.Response(status=421, text="LaneTag Link: unknown host name\n")
         origin = request.headers.get("Origin")
-        if origin is not None and origin.lower() not in origins:
-            return web.Response(status=403, text="LaneTag Link: other web pages can't use this API\n")
+        other = origin is not None and origin.lower() not in own
+        if other:
+            pg = pairing()
+            if pg is None or not pg.allowed(origin):
+                return web.Response(status=403, text="LaneTag Link: this web page may not use Link "
+                                                     "(add it under Settings on Link's page)\n")
+            request[CORS_ORIGIN] = origin  # add_cors answers this page, and only it
+            if request.method == "OPTIONS":
+                # CORS preflight, and Chrome's Private/Local Network Access one.
+                r = web.Response(status=204)
+                r.headers["Access-Control-Allow-Methods"] = "GET, POST"
+                r.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+                r.headers["Access-Control-Max-Age"] = "600"
+                if request.headers.get("Access-Control-Request-Private-Network") == "true":
+                    r.headers["Access-Control-Allow-Private-Network"] = "true"
+                return r
+            key = (request.method, _route(request))
+            if key not in PAIR_ROUTES:
+                page = pg.check(_token(request), origin)
+                if page is None:
+                    return deny(401, "not paired: pair this page with Link first")
+                if key not in PAGE_ROUTES:
+                    return deny(403, "paired pages can't do this; use Link's own page")
+                request[PAGE] = page
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.content_type != "application/json":
                 return web.Response(status=415, text="LaneTag Link: send JSON\n")

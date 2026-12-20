@@ -55,6 +55,16 @@ what you know from the Station works here.
   ports, Bridges first), the **Scale** (a second Bridge for its scale only,
   and when weights go to Spoolman), and the web pages Fix access allows.
 
+**Web pages that use Link** (Settings): a page such as Pegboard can use
+Link's reader, scale and printers once paired. It asks; Link's page shows
+the request with a code that the asking page shows too; you allow it. Only
+pages listed there may ask (https://projects.die-hard.net by default). A
+paired page can read printers on Link's list through Link (a fixed set of
+Moonraker reads: status, objects, lane data, webcams, files list, update
+status; never G-code, uploads or config), send scans and weights, and pick
+slots. It can't change settings, printers or their config. **Remove** takes
+it back.
+
 With Spoolman set, Link looks each scan's spool up (the spool the tag
 names, else the one its UID is bound to) and sends the weight on the scale
 to it, by lanetag-klipper's rules: the first settled weight of 50 g or more

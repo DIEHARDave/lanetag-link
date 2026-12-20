@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import json
 from importlib import resources
+from urllib.parse import urlencode
 from typing import Any, Dict, Optional
 
 import aiohttp
@@ -16,7 +17,8 @@ from .discovery import Discovery
 from .moonraker import Moonraker, MoonrakerError
 from .scans import PrinterPlugin, ScanHub
 from . import spoolman as sm
-from .security import make_middleware
+from .pairing import Pairing
+from .security import CORS_ORIGIN, PAGE, add_cors, make_middleware
 from .store import Store
 
 STORE = web.AppKey("store", Store)
@@ -24,6 +26,20 @@ SESSION = web.AppKey("session", aiohttp.ClientSession)
 DISCOVERY = web.AppKey("discovery", Discovery)
 READER = web.AppKey("reader", readers.ReaderService)
 SCALE = web.AppKey("scale", readers.ReaderService)
+PAIRING = web.AppKey("pairing", Pairing)
+
+# The proxy: Moonraker reads a paired page (Pegboard) may make through Link,
+# for printers on Link's list only. GET only; nothing that changes a printer.
+PROXY_PATHS = {
+    "printer/objects/query", "printer/objects/list", "printer/info", "server/info",
+    "server/database/item", "server/webcams/list", "server/gcode_store", "server/files/list",
+    "server/files/directory", "server/files/metadata", "server/history/list", "server/spoolman/spool_id",
+    "machine/update/status", "machine/system_info",
+}
+# Database namespaces the proxy reads: the web UIs' names and settings, lane
+# data, and the tools' own. Others may hold things a web page shouldn't see.
+PROXY_NAMESPACES = {"fluidd", "mainsail", "lane_data", "helix", "helix_plugin_manager", "lanetag_klipper",
+                    "lanetag_pa"}
 SCANS = web.AppKey("scans", ScanHub)
 
 
@@ -68,9 +84,13 @@ async def index(request: web.Request) -> web.Response:
 
 async def status(request: web.Request) -> web.Response:
     store = request.app[STORE]
-    return web.json_response({"version": __version__, "settings_folder": str(store.folder),
+    if request.get(PAGE):
+        # A paired page: what Link is, nothing about this computer.
+        return web.json_response({"product": "LaneTag Link", "version": __version__,
+                                  "page": request[PAGE]["name"]})
+    return web.json_response({"product": "LaneTag Link", "version": __version__, "settings_folder": str(store.folder),
                               "port": store.config["port"], "origins": store.config["origins"],
-                              "subnets": store.config["subnets"]})
+                              "subnets": store.config["subnets"], "pages": store.config["pages"]})
 
 
 async def settings(request: web.Request) -> web.Response:
@@ -79,6 +99,8 @@ async def settings(request: web.Request) -> web.Response:
     try:
         if "origins" in data:
             store.config["origins"] = [_clean_origin(o) for o in data["origins"] if str(o).strip()]
+        if "pages" in data:
+            store.config["pages"] = [_clean_origin(o) for o in data["pages"] if str(o).strip()]
         if "subnets" in data:
             nets = []
             for s in data["subnets"]:
@@ -306,6 +328,68 @@ async def rescan(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+# --- pairing (web pages such as Pegboard) ------------------------------------------
+
+async def pair_request(request: web.Request) -> web.Response:
+    """From the asking page: {"name": "Pegboard"} -> {"id", "code"}."""
+    origin = request.headers.get("Origin")
+    if not origin or not request.get(CORS_ORIGIN):
+        return _err(400, "pairing is for other web pages; Link's own page needs none")
+    data = await _body(request)
+    try:
+        r = request.app[PAIRING].request(origin, data.get("name", ""))
+    except ValueError as e:
+        return _err(429, str(e))
+    return web.json_response(r)
+
+
+async def pair_poll(request: web.Request) -> web.Response:
+    """From the asking page: pending, allowed (with the token, once), denied or expired."""
+    return web.json_response(request.app[PAIRING].poll(request.match_info["rid"], request.headers.get("Origin", "")))
+
+
+async def pages_list(request: web.Request) -> web.Response:
+    pg = request.app[PAIRING]
+    return web.json_response({"allowed": request.app[STORE].config["pages"], "waiting": pg.waiting(),
+                              "paired": pg.paired()})
+
+
+async def pages_answer(request: web.Request) -> web.Response:
+    data = await _body(request)
+    try:
+        request.app[PAIRING].answer(request.match_info["rid"], bool(data.get("allow")))
+    except KeyError:
+        return _err(404, "that request is gone (it waits 5 minutes)")
+    return await pages_list(request)
+
+
+async def pages_remove(request: web.Request) -> web.Response:
+    try:
+        request.app[PAIRING].remove(request.match_info["page"])
+    except KeyError:
+        return _err(404, "no such page")
+    return await pages_list(request)
+
+
+async def proxy(request: web.Request) -> web.Response:
+    """GET /api/printers/{pid}/moonraker/{path}?...: a read from the printer's
+    Moonraker, for a paired page. Only PROXY_PATHS, only printers on the list."""
+    p = _printer(request)
+    path = request.match_info["path"].strip("/")
+    if path not in PROXY_PATHS:
+        return _err(403, f"Link doesn't pass {path} on")
+    if path == "server/database/item" and request.query.get("namespace") not in PROXY_NAMESPACES:
+        return _err(403, "Link doesn't pass that database namespace on")
+    query = [(k, v) for k, v in request.query.items() if k != "token"]
+    mr = Moonraker(request.app[SESSION], p["host"], int(p.get("moonraker_port") or 7125),
+                   request.app[STORE].secret(p["id"], "api_key"))
+    try:
+        status, body, _ = await mr.request("GET", "/" + path + ("?" + urlencode(query) if query else ""))
+    except MoonrakerError as e:
+        return _err(502, str(e))
+    return web.json_response(body if body is not None else {"error": f"HTTP {status}"}, status=status)
+
+
 # --- Spoolman -------------------------------------------------------------------
 
 def _spoolman_view(app: web.Application) -> Dict[str, Any]:
@@ -442,13 +526,17 @@ async def printer_cancel(request: web.Request) -> web.Response:
 # --- app ---------------------------------------------------------------------
 
 def make_app(store: Store, port: int, open_reader: bool = True) -> web.Application:
-    app = web.Application(middlewares=[make_middleware(port)], client_max_size=1024 * 1024)
+    app = web.Application(middlewares=[make_middleware(port, lambda: app.get(PAIRING))],
+                          client_max_size=1024 * 1024)
     app[STORE] = store
+    app.on_response_prepare.append(add_cors)
 
     async def on_startup(app: web.Application) -> None:
         app[SESSION] = aiohttp.ClientSession()
         app[DISCOVERY] = Discovery(app[SESSION])
         hub = ScanHub(app[SESSION], lambda pid: _plugin(app, pid))
+        app[PAIRING] = Pairing(store.config, store.save,
+                               lambda: hub.publish("pairing", {"waiting": app[PAIRING].waiting()}))
         hub.target = store.config["target"]
         app[SCANS] = hub
         hub.set_spoolman(store.config["spoolman"].get("url", ""))
@@ -502,6 +590,12 @@ def make_app(store: Store, port: int, open_reader: bool = True) -> web.Applicati
     r.add_post("/api/scans/{sid:\\d+}/resend", resend)
     r.add_post("/api/scans/{sid:\\d+}/undo_weight", undo_weight)
     r.add_post("/api/rescan", rescan)
+    r.add_post("/api/pair", pair_request)
+    r.add_get("/api/pair/{rid}", pair_poll)
+    r.add_get("/api/pages", pages_list)
+    r.add_post("/api/pages/{rid}/answer", pages_answer)
+    r.add_post("/api/pages/paired/{page}/remove", pages_remove)
+    r.add_get("/api/printers/{pid}/moonraker/{path:.+}", proxy)
     r.add_get("/api/spoolman", spoolman_get)
     r.add_get("/api/spoolman/candidates", spoolman_candidates)
     r.add_post("/api/spoolman", spoolman_set)

@@ -292,6 +292,26 @@ Link without a certificate on Link. Test it before relying on it.
 - Not yet: writing tags, PC/SC, BLE scales read by the PC itself, the
   Station's other methods.
 
+## Paired web pages and the proxy (built, v0.1 work)
+
+- Allowed origins (`pages`, default https://projects.die-hard.net) may ask
+  to pair: `POST /api/pair {"name"}` → `{id, code}`; Link's page shows the
+  request and code; Allow gives the page a token once through
+  `GET /api/pair/{id}`. Tokens are stored as SHA-256 only and work only from
+  the origin that paired. Requests carry `Authorization: Bearer` (or
+  `?token=` on GET, for EventSource).
+- CORS answers (with Chrome's `Access-Control-Allow-Private-Network`) go to
+  allowed origins only, set in `on_response_prepare` so streams and errors
+  get them too. Paired pages may use `pairing.PAGE_ROUTES` only.
+- Proxy: `GET /api/printers/{id}/moonraker/{path}` for `PROXY_PATHS`
+  (read-only) and database namespaces in `PROXY_NAMESPACES`.
+- Tested: unit tests, and a page on another origin in real headless Chrome
+  (pairing, status, printers, the C5 through the proxy, settings refused,
+  events stream).
+- Next: Pegboard's side; Link inside the PrintWarden container (another
+  machine: https and a Host other than localhost); writes through the proxy
+  as separate permissions.
+
 ## Printer access (built, v0.1 work)
 
 Link itself never needs `cors_domains` (it isn't a browser), but it needs

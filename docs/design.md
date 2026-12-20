@@ -265,6 +265,25 @@ may let an https page call a LAN http address after a permission prompt.
 If that works, PrintWarden Lite on the public site could call a local
 Link without a certificate on Link. Test it before relying on it.
 
+## Reader and scans (built, v0.1 work)
+
+- PN532 / LaneTag Bridge over serial: lanetag-klipper's `readers/pn532.py`,
+  `readers/base.py`, `tag.py`, `remote.py` and `decoders/`, vendored by
+  `tools/sync-lanetag.sh` (option 1 above), on a pyserial port of Link's own.
+  The reader runs in a thread; tags go to the event loop.
+- Scans go to the printer picked under **Send to** as
+  `POST /printer/lanetag_klipper/scan` (or the older plugin names), with an
+  optional fixed slot; Link polls the object's `remote` for the outcome and
+  offers the slot picker for `prompt`. `/api/events` (server-sent events)
+  pushes scans and reader state to the page.
+- Bridge scale: weight, tare and calibrate through the reader thread.
+- Tested: the scan body round-trips through lanetag-klipper's own
+  `tag_from_json`; a synthetic OpenSpool tag sent to the C5 opened the slot
+  prompt with the same decode, and cancel closed it. **Not yet tested with a
+  real reader** (the Mac's FTDI port is not a PN532).
+- Not yet: writing tags, PC/SC, BLE scales, Spoolman-only targets, the
+  Station's other methods.
+
 ## Printer access (built, v0.1 work)
 
 Link itself never needs `cors_domains` (it isn't a browser), but it needs

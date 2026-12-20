@@ -77,3 +77,41 @@ def test_classify_like_the_station():
     assert classify_moonraker(["box_stepper slot0"], [])["model"] == "qidi"
     assert classify_moonraker(["extruder"], [])["method"] == "lane_data"
     assert classify_moonraker(["lanetag_klipper", "ff_nfc", "extruder"], [])["method"] == "lanetag_klipper"
+
+
+async def test_target_must_be_a_known_printer(client):
+    r = await client.post("/api/target", headers=HOST, json={"printer": "nope", "slot": 0})
+    assert r.status == 404
+    r = await client.post("/api/target", headers=HOST, json={"printer": "", "slot": -1})
+    assert r.status == 400
+    r = await client.post("/api/target", headers=HOST, json={"printer": "", "slot": 0})
+    assert r.status == 200
+
+
+async def test_readers_lists_ports_and_state(client):
+    r = await client.get("/api/readers", headers=HOST)
+    data = await r.json()
+    assert data["reader"]["state"] == "closed" and isinstance(data["ports"], list)
+
+
+async def test_open_unknown_port_is_refused(client):
+    r = await client.post("/api/readers", headers=HOST, json={"path": "/dev/does-not-exist"})
+    assert r.status == 404
+
+
+async def test_scale_needs_an_open_reader(client):
+    r = await client.post("/api/scale", headers=HOST, json={"tare": True})
+    assert r.status == 409
+
+
+async def test_events_stream_sends_scans(client):
+    r = await client.get("/api/events", headers=HOST)
+    assert r.headers["Content-Type"].startswith("text/event-stream")
+    assert (await r.content.readline()).startswith(b": hello")
+    from lanetag_link.web import SCANS
+    from tests.test_scans import openspool_tag
+    client.server.app[SCANS].on_tag(openspool_tag(), "Fake")
+    await r.content.readline()
+    assert (await r.content.readline()) == b"event: scan\n"
+    assert b'"material":"PETG"' in await r.content.readline()
+    r.close()

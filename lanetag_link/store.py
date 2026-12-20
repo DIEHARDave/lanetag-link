@@ -113,6 +113,10 @@ class Store:
         self.config.setdefault("origins", list(DEFAULT_ORIGINS))
         self.config.setdefault("printers", [])
         self.config.setdefault("subnets", [])
+        # The reader to open at start: path, vid, pid, serial (see readers.match_port).
+        self.config.setdefault("reader", {})
+        # Where scans go: a printer id ("" = nowhere) and a fixed slot (0 = prompt).
+        self.config.setdefault("target", {"printer": "", "slot": 0})
 
     def save(self) -> None:
         _write_json(self.config_path, self.config)

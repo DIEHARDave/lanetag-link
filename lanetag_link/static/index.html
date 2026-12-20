@@ -37,11 +37,40 @@
   pre.diff { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; max-height:320px; font-size:12px; }
   .add { color:var(--ok); } .del { color:var(--bad); }
   .msg { padding:8px 10px; border-radius:6px; margin:8px 0; font-size:13px; }
+  .swatch { display:inline-block; width:28px; height:28px; border-radius:6px; border:1px solid var(--line); vertical-align:middle; flex:none; }
+  .scan { display:flex; gap:12px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--line); }
+  .scan:first-child { border-top:none; } .scan .t { font-weight:600; } .scan .slots { margin-top:6px; }
+  .weight { font-size:22px; font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body>
 <header><h1>LaneTag Link</h1><span class="v" id="version"></span></header>
 <main>
+
+<section>
+  <div class="row" style="justify-content:space-between">
+    <div><h2>Reader</h2><p class="sub">A PN532 board or a LaneTag Bridge plugged into this computer.</p></div>
+    <div class="row">
+      <select id="portSel"></select><button id="openBtn">Open</button><button id="findReader">Find reader</button><button id="closeReader" hidden>Close</button>
+    </div>
+  </div>
+  <div class="row"><span id="readerState"></span><span class="muted" id="readerMsg"></span></div>
+  <div id="scaleBox" class="row" style="margin-top:8px" hidden>
+    <span class="weight" id="grams"></span><span class="muted" id="scaleInfo"></span>
+    <button id="tareBtn">Tare</button><button id="calBtn">Calibrate…</button>
+  </div>
+</section>
+
+<section>
+  <div class="row" style="justify-content:space-between">
+    <div><h2>Scans</h2><p class="sub">Each tag is sent to the printer you pick here, which decodes it and asks for a slot on its screen, as with the LaneTag Station.</p></div>
+    <div class="row">
+      <label style="display:flex;gap:6px;align-items:center"><span>Send to</span><select id="targetSel"></select></label>
+      <label style="display:flex;gap:6px;align-items:center"><span>Slot</span><select id="slotSel"><option value="0">Ask on the printer</option></select></label>
+    </div>
+  </div>
+  <div id="scans"><p class="muted">Hold a tag to the reader.</p></div>
+</section>
 
 <section>
   <div class="row" style="justify-content:space-between">
@@ -168,7 +197,7 @@ function renderPrinters() {
   }
 }
 
-async function loadPrinters() { state.printers = (await api("/api/printers")).printers; renderPrinters(); }
+async function loadPrinters() { state.printers = (await api("/api/printers")).printers; renderPrinters(); if (typeof renderTarget === "function" && reader.ports) renderTarget(); }
 async function checkOne(id) {
   state.access[id] = { loading: true }; renderPrinters();
   try { state.access[id] = await api(`/api/printers/${id}/access`); }
@@ -296,7 +325,112 @@ $("#saveSettings").onclick = async () => {
   catch (e) { $("#settingsMsg").textContent = e.message; }
 };
 
-loadStatus(); loadPrinters().then(() => state.printers.filter(p => p.kind === "moonraker").forEach(p => checkOne(p.id))); poll();
+
+// --- reader ---
+const READER_STATE = { closed: ["", "No reader open"], opening: ["warn", "Opening…"], connected: ["ok", "Connected"], reconnecting: ["bad", "Not answering, retrying"] };
+let reader = { ports: [], reader: { state: "closed" }, target: { printer: "", slot: 0 } };
+function renderReader() {
+  const r = reader.reader, sel = $("#portSel"), cur = sel.value;
+  sel.replaceChildren(...reader.ports.map(p => el("option", { value: p.path }, p.path + (p.product ? " · " + p.product : "") + (p.bridge ? " (LaneTag Bridge)" : ""))));
+  if (!reader.ports.length) sel.append(el("option", { value: "" }, "No USB serial ports"));
+  sel.value = r.path || cur || (reader.ports.find(p => p.bridge) || reader.ports[0] || {}).path || "";
+  const [cls, text] = READER_STATE[r.state] || ["", r.state];
+  $("#readerState").replaceChildren(el("span", { class: "chip " + cls }, text));
+  $("#readerMsg").textContent = r.state === "connected" ? r.name : r.error || "";
+  $("#closeReader").hidden = r.state === "closed";
+  const sc = r.scale;
+  $("#scaleBox").hidden = !sc;
+  if (sc) {
+    $("#grams").textContent = sc.grams != null ? Math.round(sc.grams) + " g" : "–";
+    $("#scaleInfo").textContent = [sc.device || sc.source, sc.state, sc.settled ? "settled" : sc.grams != null ? "settling" : ""].filter(Boolean).join(" · ");
+  }
+}
+async function loadReader() { reader = await api("/api/readers"); renderReader(); renderTarget(); }
+async function readerCall(path, body) {
+  $("#readerMsg").textContent = path.endsWith("find") ? "Trying the USB serial ports…" : "";
+  try { reader = await api(path, body); renderReader(); } catch (e) { $("#readerMsg").textContent = e.message; }
+}
+$("#openBtn").onclick = () => $("#portSel").value && readerCall("/api/readers", { path: $("#portSel").value });
+$("#closeReader").onclick = () => readerCall("/api/readers", { path: "" });
+$("#findReader").onclick = () => readerCall("/api/readers/find", {});
+$("#tareBtn").onclick = async () => { try { await api("/api/scale", { tare: true }); } catch (e) { alert(e.message); } };
+$("#calBtn").onclick = async () => {
+  const g = Number(prompt("Put a known weight on the scale. How many grams is it?"));
+  if (g > 0) try { await api("/api/scale", { calibrate: g }); } catch (e) { alert(e.message); }
+};
+
+// --- scans ---
+let scans = [], slotCache = {};
+function sendable() { return state.printers.filter(p => p.kind === "moonraker"); }
+function renderTarget() {
+  const sel = $("#targetSel");
+  sel.replaceChildren(el("option", { value: "" }, "Nowhere (just show the tag)"),
+    ...sendable().map(p => el("option", { value: p.id }, p.name + (p.method === "lanetag_klipper" ? "" : " (no LaneTag for Klipper?)"))));
+  sel.value = reader.target.printer || "";
+  loadSlots(sel.value);
+}
+async function loadSlots(pid) {
+  const sel = $("#slotSel");
+  sel.replaceChildren(el("option", { value: "0" }, "Ask on the printer"));
+  if (pid) {
+    try { const info = (await api(`/api/printers/${pid}/slots`)).result; slotCache[pid] = info.slots || [];
+      for (const s of slotCache[pid]) sel.append(el("option", { value: s.slot }, "Always " + (s.label || "Slot " + s.slot)));
+    } catch (e) { sel.append(el("option", { value: "0", disabled: "" }, "Couldn't read its slots: " + e.message)); }
+  }
+  sel.value = String(pid === reader.target.printer ? reader.target.slot || 0 : 0);
+}
+async function setTarget() {
+  try { reader.target = (await api("/api/target", { printer: $("#targetSel").value, slot: Number($("#slotSel").value) })).target; }
+  catch (e) { alert(e.message); }
+}
+$("#targetSel").onchange = async () => { await loadSlots($("#targetSel").value); setTarget(); };
+$("#slotSel").onchange = setTarget;
+
+const OUTCOME = { prompt: ["warn", "Waiting for a slot"], assigned: ["ok", "Assigned"], no_slot: ["bad", "No such slot"],
+  disabled: ["bad", "NFC is off on the printer"], printing: ["warn", "Printer is printing: scan ignored"], no_data: ["bad", "Printer couldn't read the tag's data"],
+  error: ["bad", "Printer error"], refused: ["bad", "Refused"], unknown: ["warn", "No answer about it"] };
+function scanRow(s) {
+  const f = s.filament || {}, sent = s.sent;
+  const printer = sent && state.printers.find(p => p.id === sent.printer);
+  const box = el("div", { style: "flex:1" },
+    el("div", { class: "t" }, s.incomplete ? "Tag moved away too soon: hold it still" : s.title || "Unknown tag data"),
+    el("div", { class: "muted" }, [f.format, f.material, f.color ? "#" + f.color : null, f.spool_id ? "Spoolman spool " + f.spool_id : null, s.describe].filter(Boolean).join(" · ")));
+  if (sent) {
+    const [cls, text] = sent.state === "sending" ? ["", "Sending…"] : sent.state === "failed" ? ["bad", "Not sent"] : OUTCOME[sent.outcome] || ["", sent.outcome];
+    const line = el("div", { class: "row", style: "margin-top:4px" }, el("span", { class: "chip " + cls }, text),
+      el("span", { class: "muted" }, (printer ? printer.name : "") + (sent.message ? ": " + sent.message : "") + (sent.spoolman ? " (" + sent.spoolman + ")" : "")));
+    box.append(line);
+    if (sent.outcome === "prompt" && s.id === scans[0].id) {
+      const slots = el("div", { class: "row slots" }, el("span", { class: "muted" }, "Pick it here or on the printer:"));
+      for (const sl of slotCache[sent.printer] || []) slots.append(el("button", { onclick: () => assign(s, sl.slot) }, sl.label || "Slot " + sl.slot));
+      slots.append(el("button", { onclick: () => cancelPrompt(s) }, "Cancel"));
+      box.append(slots);
+    }
+  }
+  const sw = el("span", { class: "swatch", style: f.color ? `background:#${f.color}` : "" });
+  return el("div", { class: "scan" }, sw, box, el("span", { class: "muted" }, new Date(s.time * 1000).toLocaleTimeString()));
+}
+function renderScans() { $("#scans").replaceChildren(...(scans.length ? scans.map(scanRow) : [el("p", { class: "muted" }, "Hold a tag to the reader.")])); }
+async function assign(s, slot) {
+  try { const r = (await api(`/api/printers/${s.sent.printer}/assign`, { slot })).result;
+    Object.assign(s.sent, { outcome: "assigned", message: r.message || "" }); renderScans(); }
+  catch (e) { s.sent.message = e.message; renderScans(); }
+}
+async function cancelPrompt(s) {
+  try { await api(`/api/printers/${s.sent.printer}/cancel`, {}); Object.assign(s.sent, { outcome: "refused", message: "cancelled" }); renderScans(); }
+  catch (e) { s.sent.message = e.message; renderScans(); }
+}
+async function loadScans() { scans = (await api("/api/scans")).scans; renderScans(); }
+function listen() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("scan", (ev) => { const s = JSON.parse(ev.data); const i = scans.findIndex(x => x.id === s.id);
+    if (i >= 0) scans[i] = s; else scans.unshift(s); scans = scans.slice(0, 20); renderScans(); });
+  es.addEventListener("reader", (ev) => { reader.reader = JSON.parse(ev.data); renderReader(); });
+  es.onerror = () => { es.close(); setTimeout(() => { loadReader(); loadScans(); listen(); }, 3000); };
+}
+
+loadStatus(); loadPrinters().then(() => { state.printers.filter(p => p.kind === "moonraker").forEach(p => checkOne(p.id)); loadReader(); }); poll();
+loadScans(); listen();
 </script>
 </body>
 </html>

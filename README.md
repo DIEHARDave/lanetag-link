@@ -1,8 +1,10 @@
 # LaneTag Link
 
 **Early work in progress.** What works so far: finding printers, adding
-them, and checking and fixing Moonraker access. Readers, scales and the
-Station's printer methods come next.
+them, checking and fixing Moonraker access, and a PN532 or LaneTag Bridge
+reader whose scans go to printers with LaneTag for Klipper. PC/SC readers,
+Bluetooth scales, writing tags and the Station's other printer methods come
+next.
 
 LaneTag Link will be a small program for a PC, a NAS or a Docker host that
 does what LaneTag Station Wi-Fi does on an ESP32. It reads and writes
@@ -31,6 +33,26 @@ python -m venv .venv
 
 Options: `--port`, `--settings <folder>`, `--no-browser`. Settings are kept
 in your user's app settings folder (shown on the page).
+
+## Reader and scans
+
+**Reader** opens a PN532 board (in HSU/UART mode) or a LaneTag Bridge on a
+USB serial port. **Find reader** tries the ports whose USB chip a reader
+may use, LaneTag Bridges first; nothing else is opened unless you pick it.
+Link reopens the same reader at its next start, wherever it is plugged in.
+A Bridge with a scale shows the weight, with **Tare** and **Calibrate**.
+
+**Scans** shows each tag as Link decodes it. Pick a printer under **Send
+to** and each scan goes there as a raw read, the way LaneTag Station Wi-Fi
+sends it: the printer's LaneTag for Klipper decodes it, looks it up in
+Spoolman and asks for a slot on its screen (or puts it in the slot you
+picked under **Slot**). You can also pick the slot on Link's page.
+
+The reader and tag code is lanetag-klipper's, copied into
+`lanetag_link/vendor/lanetag` by `tools/sync-lanetag.sh` (`SOURCE` says
+which version). Change it in lanetag-klipper and sync; only
+`vendor/lanetag/transport/` (pyserial in place of termios and usbfs) is
+Link's own.
 
 ## Printer access ("Fix access")
 

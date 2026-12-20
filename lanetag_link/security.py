@@ -92,7 +92,7 @@ def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_h
             if request.method == "OPTIONS":
                 # CORS preflight, and Chrome's Private/Local Network Access one.
                 r = web.Response(status=204)
-                r.headers["Access-Control-Allow-Methods"] = "GET, POST"
+                r.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE"
                 r.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
                 r.headers["Access-Control-Max-Age"] = "600"
                 if request.headers.get("Access-Control-Request-Private-Network") == "true":
@@ -106,7 +106,10 @@ def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_h
                 if key not in PAGE_ROUTES:
                     return deny(403, "paired pages can't do this; use Link's own page")
                 request[PAGE] = page
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # A paired page's changes carry its token (so the browser asked first,
+        # with a preflight) and may be uploads: any body type. Everything else
+        # that changes something must be JSON.
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not request.get(PAGE):
             if request.content_type != "application/json":
                 return web.Response(status=415, text="LaneTag Link: send JSON\n")
         resp = await handler(request)

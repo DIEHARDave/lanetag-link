@@ -308,9 +308,17 @@ Link without a certificate on Link. Test it before relying on it.
 - Tested: unit tests, and a page on another origin in real headless Chrome
   (pairing, status, printers, the C5 through the proxy, settings refused,
   events stream).
-- Next: Pegboard's side; Link inside the PrintWarden container (another
-  machine: https and a Host other than localhost); writes through the proxy
-  as separate permissions.
+- By address: `/api/via/{host}/{port}/{path}` (GET, POST, DELETE) for
+  printers on Link's list; Pegboard shares its list (`/api/printers/share`).
+  Writes follow `pairing.WRITE_RULES`, each kind (files, printer, system)
+  only with that page's grant, ticked on Link's page. Bodies are streamed.
+- Pegboard: LaneTag tab (Link's page framed), Connect, Find printers with
+  Link; the Workshop tools' shared fetch block retries blocked reads through
+  Link and sends changes through Link only for printers known to need it.
+- Tested live: AD5X-1 without the site in cors_domains shown in PrintWarden
+  Lite through Link. Writes tested in Chrome against a fake Moonraker.
+- Next: Link inside the PrintWarden container (another machine: https and a
+  Host other than localhost); Spoolman through Link.
 
 ## Printer access (built, v0.1 work)
 

@@ -183,7 +183,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
     <div class="grid">
       <div style="grid-column:1/-1"><label for="pages">Web pages that may ask to pair (one per line)</label><textarea id="pages" rows="3"></textarea></div>
     </div>
-    <div class="hint">A page such as Pegboard can use Link's reader, scale and printers once you pair it: it asks, this page shows the request with a code, and you allow it here. A paired page can read printers on Link's list, send scans and weights, and pick slots; it can't change settings, printers or their config. Remove a page to take that back.</div>
+    <div class="hint">A page such as Pegboard can use Link's reader, scale and printers once you pair it: it asks, this page shows the request with a code, and you allow it here. A paired page can read printers on Link's list, send scans and weights, and pick slots. Changes to printers through Link (files, G-code, restarts and updates) need the boxes ticked for that page; Link's own settings are never open to other pages. Remove a page to take everything back.</div>
     <div class="actions"><button class="btn primary" id="savePages">Save</button></div>
     <div class="msg hidden" id="pagesMsg"></div>
   </div>
@@ -710,9 +710,18 @@ function renderPages(v) {
     try { renderPages(await api(`/api/pages/${b.dataset.allow || b.dataset.deny}/answer`, {allow: !!b.dataset.allow})); }
     catch (e) { alert(e.message); loadPages(); }
   });
+  const G = v.grants || {};
   $("pairedList").innerHTML = (v.paired || []).length ? v.paired.map(p =>
-    `<div class="found"><div><b>${esc(p.name)}</b><span class="muted">${esc(p.origin)} · paired ${esc(when(p.created))} · last used ${esc(when(p.last_used))}</span></div>
+    `<div class="found" style="align-items:flex-start"><div><b>${esc(p.name)}</b><span class="muted">${esc(p.origin)} · paired ${esc(when(p.created))} · last used ${esc(when(p.last_used))}</span>
+      <div class="hint">Reads printers, sends scans and weights. Through Link it may also:</div>
+      ${Object.entries(G).map(([g, label]) => `<label style="display:flex;gap:6px;align-items:center;margin:4px 0;color:var(--text)"><input type="checkbox" data-grant="${esc(g)}" data-page="${esc(p.id)}" ${(p.grants || []).includes(g) ? "checked" : ""}>${esc(label)}</label>`).join("")}</div>
       <button class="btn danger" data-unpair="${esc(p.id)}">Remove</button></div>`).join("") : `<div class="hint">No web pages paired yet.</div>`;
+  document.querySelectorAll("[data-grant]").forEach(c => c.onchange = async () => {
+    const page = c.dataset.page;
+    const grants = [...document.querySelectorAll(`[data-grant][data-page="${page}"]`)].filter(x => x.checked).map(x => x.dataset.grant);
+    try { renderPages(await api(`/api/pages/paired/${page}/grants`, {grants})); setStatus($("pagesMsg"), "Saved", true); }
+    catch (e) { setStatus($("pagesMsg"), e.message, false); loadPages(); }
+  });
   document.querySelectorAll("[data-unpair]").forEach(b => b.onclick = async () => {
     if (!confirm("Remove this page? It can't use Link until it is paired again.")) return;
     try { renderPages(await api(`/api/pages/paired/${b.dataset.unpair}/remove`, {})); } catch (e) { setStatus($("pagesMsg"), e.message, false); }

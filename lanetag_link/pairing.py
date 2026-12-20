@@ -14,6 +14,7 @@ token itself. Removing a page on Link's page revokes its token.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import time
 import uuid
@@ -36,6 +37,8 @@ PAGE_ROUTES = {
     ("GET", "/api/printers/{pid}/slots"),
     ("GET", "/api/printers/{pid}/moonraker/{path}"),
     ("GET", "/api/via/{host}/{port}/{path}"),
+    ("POST", "/api/via/{host}/{port}/{path}"),
+    ("DELETE", "/api/via/{host}/{port}/{path}"),
     ("POST", "/api/printers/share"),
     ("POST", "/api/target"),
     ("POST", "/api/printers/{pid}/assign"),
@@ -46,6 +49,36 @@ PAGE_ROUTES = {
     ("POST", r"/api/scans/{sid}/resend"),
     ("POST", r"/api/scans/{sid}/undo_weight"),
 }
+# Changes a paired page may make on printers through Link, each only once the
+# user allows that kind for that page on Link's page (Settings > Web pages
+# that use Link). Anything not listed here is never passed on.
+GRANTS = {
+    "files": "Change files on printers (plugin installs, layouts)",
+    "printer": "Send G-code and control prints",
+    "system": "Restart and update printer software and plugins",
+}
+WRITE_RULES = [
+    ("POST", r"server/files/(upload|directory|move|copy)", "files"),
+    ("DELETE", r"server/files/(directory|(config|gcodes)/.+)", "files"),
+    ("POST", r"printer/gcode/script", "printer"),
+    ("POST", r"printer/print/(start|pause|resume|cancel)", "printer"),
+    ("POST", r"server/spoolman/spool_id", "printer"),
+    ("POST", r"server/lanetag/scale", "printer"),
+    ("POST", r"(server/restart|printer/restart|printer/firmware_restart)", "system"),
+    ("POST", r"machine/services/(start|stop|restart)", "system"),
+    ("POST", r"machine/update/(upgrade|refresh|recover|rollback)", "system"),
+    ("POST", r"server/(paxx_settings|flsun_plugins)/[a-z_]+", "system"),
+]
+
+
+def write_grant(method: str, path: str) -> Optional[str]:
+    """The grant a change needs, or None when Link never passes it on."""
+    for m, pattern, grant in WRITE_RULES:
+        if m == method and re.fullmatch(pattern, path):
+            return grant
+    return None
+
+
 # Asked by a page that is not paired yet.
 PAIR_ROUTES = {("POST", "/api/pair"), ("GET", "/api/pair/{rid}")}
 
@@ -129,7 +162,17 @@ class Pairing:
     # --- paired pages ---------------------------------------------------------------
 
     def paired(self) -> List[Dict[str, Any]]:
-        return [{k: p[k] for k in ("id", "origin", "name", "created", "last_used")} for p in self.config["paired"]]
+        return [{**{k: p[k] for k in ("id", "origin", "name", "created", "last_used")}, "grants": p.get("grants", [])}
+                for p in self.config["paired"]]
+
+    def set_grants(self, page_id: str, grants: List[str]) -> None:
+        for p in self.config["paired"]:
+            if p["id"] == page_id:
+                p["grants"] = sorted(g for g in set(grants) if g in GRANTS)
+                self.save()
+                self.on_change()
+                return
+        raise KeyError(page_id)
 
     def remove(self, page_id: str) -> None:
         before = len(self.config["paired"])

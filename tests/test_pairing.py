@@ -175,3 +175,55 @@ async def test_tools_reach_shared_printers_by_address(client):
         assert r.status == 403
     finally:
         await server.close()
+
+
+async def test_writes_need_the_pages_grant(client):
+    seen = []
+
+    async def moonraker(request):
+        body = await request.read()
+        seen.append((request.method, request.path_qs, request.content_type, body))
+        return web.json_response({"result": "ok"}, status=201 if "upload" in request.path else 200)
+
+    fake = web.Application()
+    fake.router.add_route("*", "/{tail:.*}", moonraker)
+    server = TestServer(fake)
+    await server.start_server()
+    try:
+        _, got = await pair(client)
+        auth = {**FROM_PEG, "Authorization": "Bearer " + got["token"]}
+        await client.post("/api/printers/share", headers=auth,
+                          json={"printers": [{"name": "Bench", "url": f"http://127.0.0.1:{server.port}"}]})
+        via = f"/api/via/127.0.0.1/{server.port}"
+        from aiohttp import FormData
+        def upload():
+            form = FormData()
+            form.add_field("root", "config")
+            form.add_field("file", b"[layout]\n", filename="layout.cfg", content_type="text/plain")
+            return form
+        r = await client.post(via + "/server/files/upload", headers=auth, data=upload())
+        assert r.status == 403 and "allow it on LaneTag Link's page" in (await r.json())["error"]
+        assert seen == []
+        pages = await (await client.get("/api/pages", headers=HOST)).json()
+        assert set(pages["grants"]) == {"files", "printer", "system"}
+        pid = pages["paired"][0]["id"]
+        r = await client.post(f"/api/pages/paired/{pid}/grants", headers=HOST, json={"grants": ["files", "bogus"]})
+        assert (await r.json())["paired"][0]["grants"] == ["files"]
+        r = await client.post(via + "/server/files/upload", headers=auth, data=upload())
+        assert r.status == 201
+        method, path, ctype, body = seen[-1]
+        assert method == "POST" and ctype == "multipart/form-data" and b"[layout]" in body
+        r = await client.post(via + "/printer/gcode/script?script=G28", headers=auth)
+        assert r.status == 403  # files only
+        r = await client.delete(via + "/server/files/config/old.cfg", headers=auth)
+        assert r.status == 200 and seen[-1][:2] == ("DELETE", "/server/files/config/old.cfg")
+        await client.post(f"/api/pages/paired/{pid}/grants", headers=HOST, json={"grants": ["files", "printer", "system"]})
+        r = await client.post(via + "/printer/gcode/script?script=G28", headers=auth)
+        assert r.status == 200 and seen[-1][1] == "/printer/gcode/script?script=G28"
+        r = await client.post(via + "/machine/reboot", headers=auth)
+        assert r.status == 403  # never passed on
+        # Link's own page can't change grants from another page's token
+        r = await client.post(f"/api/pages/paired/{pid}/grants", headers=auth, json={"grants": []})
+        assert r.status == 403
+    finally:
+        await server.close()

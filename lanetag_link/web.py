@@ -17,7 +17,7 @@ from .discovery import Discovery
 from .moonraker import Moonraker, MoonrakerError
 from .scans import PrinterPlugin, ScanHub
 from . import spoolman as sm
-from .pairing import Pairing
+from .pairing import GRANTS, Pairing, write_grant
 from .security import CORS_ORIGIN, PAGE, add_cors, make_middleware
 from .store import Store
 
@@ -359,7 +359,7 @@ async def pair_poll(request: web.Request) -> web.Response:
 async def pages_list(request: web.Request) -> web.Response:
     pg = request.app[PAIRING]
     return web.json_response({"allowed": request.app[STORE].config["pages"], "waiting": pg.waiting(),
-                              "paired": pg.paired()})
+                              "paired": pg.paired(), "grants": GRANTS})
 
 
 async def pages_answer(request: web.Request) -> web.Response:
@@ -368,6 +368,15 @@ async def pages_answer(request: web.Request) -> web.Response:
         request.app[PAIRING].answer(request.match_info["rid"], bool(data.get("allow")))
     except KeyError:
         return _err(404, "that request is gone (it waits 5 minutes)")
+    return await pages_list(request)
+
+
+async def pages_grants(request: web.Request) -> web.Response:
+    data = await _body(request)
+    try:
+        request.app[PAIRING].set_grants(request.match_info["page"], list(data.get("grants") or []))
+    except KeyError:
+        return _err(404, "no such page")
     return await pages_list(request)
 
 
@@ -391,17 +400,38 @@ def _proxy_allowed(path: str, query) -> Optional[str]:
 
 
 async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.StreamResponse:
-    """A GET from the printer's Moonraker, answered as Moonraker answered it."""
+    """A request to the printer's Moonraker, answered as Moonraker answered it.
+    GET: the allowed reads. POST/DELETE: the changes in pairing.WRITE_RULES,
+    only with the grant the page has on Link's page."""
     path = path.strip("/")
-    why = _proxy_allowed(path, request.query)
-    if why:
-        return _err(403, why)
+    if ".." in path.split("/"):
+        return _err(403, "no .. in paths")
+    write = request.method != "GET"
+    if write:
+        grant = write_grant(request.method, path)
+        page = request.get(PAGE)
+        if grant is None or page is None:
+            return _err(403, f"Link doesn't pass {request.method} {path} on")
+        if grant not in page.get("grants", []):
+            return _err(403, f"{page['name']} may not {GRANTS[grant][0].lower() + GRANTS[grant][1:]} through LaneTag Link "
+                             "yet: allow it on LaneTag Link's page, Settings > Web pages that use Link")
+    else:
+        why = _proxy_allowed(path, request.query)
+        if why:
+            return _err(403, why)
     query = [(k, v) for k, v in request.query.items() if k != "token"]
     url = f"http://{p['host']}:{int(p.get('moonraker_port') or 7125)}/{path}" + ("?" + urlencode(query) if query else "")
     key = request.app[STORE].secret(p["id"], "api_key")
+    headers = {"X-Api-Key": key} if key else {}
+    kw: Dict[str, Any] = {}
+    if write:
+        if request.headers.get("Content-Type"):
+            headers["Content-Type"] = request.headers["Content-Type"]
+        kw["data"] = request.content  # streamed: uploads are not limited to client_max_size
     try:
-        async with request.app[SESSION].get(url, headers={"X-Api-Key": key} if key else {},
-                                            timeout=aiohttp.ClientTimeout(total=15, connect=3)) as r:
+        async with request.app[SESSION].request(request.method, url, headers=headers, **kw,
+                                                timeout=aiohttp.ClientTimeout(total=300 if write else 15,
+                                                                              connect=3)) as r:
             body = await r.read()
             return web.Response(body=body, status=r.status,
                                 content_type=(r.content_type or "application/octet-stream"),
@@ -417,7 +447,7 @@ async def proxy(request: web.Request) -> web.StreamResponse:
 
 
 async def proxy_via(request: web.Request) -> web.StreamResponse:
-    """GET /api/via/{host}/{port}/{path}: the same, by the printer's address,
+    """GET/POST/DELETE /api/via/{host}/{port}/{path}: the same, by the printer's address,
     for tools that know printers by their Moonraker URL. The printer must be
     on Link's list (Pegboard shares its list: /api/printers/share)."""
     host, port = request.match_info["host"].lower(), int(request.match_info["port"])
@@ -658,6 +688,9 @@ def make_app(store: Store, port: int, open_reader: bool = True) -> web.Applicati
     r.add_post("/api/pages/paired/{page}/remove", pages_remove)
     r.add_get("/api/printers/{pid}/moonraker/{path:.+}", proxy)
     r.add_get("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
+    r.add_post("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
+    r.add_delete("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
+    r.add_post("/api/pages/paired/{page}/grants", pages_grants)
     r.add_post("/api/printers/share", share_printers)
     r.add_get("/api/spoolman", spoolman_get)
     r.add_get("/api/spoolman/candidates", spoolman_candidates)

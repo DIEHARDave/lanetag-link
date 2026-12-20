@@ -61,9 +61,17 @@ the request with a code that the asking page shows too; you allow it. Only
 pages listed there may ask (https://projects.die-hard.net by default). A
 paired page can read printers on Link's list through Link (a fixed set of
 Moonraker reads: status, objects, lane data, webcams, files list, update
-status; never G-code, uploads or config), send scans and weights, and pick
-slots. It can't change settings, printers or their config. **Remove** takes
-it back.
+status, config files), send scans and weights, and pick slots. Changes to
+printers through Link need a box ticked for that page: **change files**
+(plugin installs, layouts), **G-code and prints**, or **restarts and
+updates**. Link's own settings are never open to other pages. **Remove**
+takes it all back.
+
+The Workshop tools (PrintWarden Lite, Printer Plugins Manager, HelixScreen
+Layout Editor, Spool Rack) use Link when the browser can't reach a printer
+(its `cors_domains` doesn't list the page): reads are tried again through
+Link; changes go through Link only for printers known to need it, never as
+a second try.
 
 With Spoolman set, Link looks each scan's spool up (the spool the tag
 names, else the one its UID is bound to) and sends the weight on the scale

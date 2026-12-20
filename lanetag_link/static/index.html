@@ -342,7 +342,11 @@ function renderReader() {
   $("#scaleBox").hidden = !sc;
   if (sc) {
     $("#grams").textContent = sc.grams != null ? Math.round(sc.grams) + " g" : "–";
-    $("#scaleInfo").textContent = [sc.device || sc.source, sc.state, sc.settled ? "settled" : sc.grams != null ? "settling" : ""].filter(Boolean).join(" · ");
+    $("#scaleInfo").textContent = [sc.device || sc.source, sc.state, sc.settled ? "settled" : sc.grams != null ? "settling" : "",
+      sc.needs_zero ? "empty the pan, then Tare" : "", sc.calibrated === false ? "not calibrated" : "", sc.error || ""].filter(Boolean).join(" · ");
+    // Tare when the Bridge says it can work now; calibrating is for an HX711 load cell only.
+    $("#tareBtn").hidden = !sc.can_tare;
+    $("#calBtn").hidden = sc.source !== "hx711";
   }
 }
 async function loadReader() { reader = await api("/api/readers"); renderReader(); renderTarget(); }

@@ -239,7 +239,7 @@ async def plan(session: aiohttp.ClientSession, store: Store, printer: Dict[str, 
     finally:
         fs.close()
     out.update(route=fs.route, file=p.file, new_file=p.is_new_file, diff=moonconf.unified_diff(p),
-               before=p.before, after=p.after, main=main)
+               before=p.before, after=p.after, main=main, restart_only=p.file is None)
     return out
 
 
@@ -259,9 +259,11 @@ async def apply(session: aiohttp.ClientSession, store: Store, printer: Dict[str,
         diff = moonconf.unified_diff(p)
         if expect_diff is not None and diff != expect_diff:
             raise AccessError("the printer's config changed since you looked: check the change again")
-        if p.file is None:
-            return {"changed": False, "status": status}
-        backup = await fs.write(p.file, p.new_text, p.is_new_file, main)
+        backup = None
+        if p.file is not None:
+            backup = await fs.write(p.file, p.new_text, p.is_new_file, main)
+        # p.file None: the files already have it, Moonraker just hasn't been
+        # restarted since (an earlier change, or one made by hand).
         restarted = await fs.restart(printer)
     except (moonconf.PlanError, MoonrakerError, SshError) as e:
         raise AccessError(str(e)) from e

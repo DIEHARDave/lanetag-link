@@ -224,6 +224,12 @@ async function loadPlan() {
   try {
     const plan = await api(`/api/printers/${fixing.id}/access/plan`, { route: $("#fixRoute").value });
     state.access[fixing.id] = plan.status; renderPrinters();
+    if (plan.restart_only) {
+      fixPlan = plan;
+      body.replaceChildren(el("div", { class: "msg warn" }, "The printer's config files already have this change, but Moonraker hasn't been restarted since. Restart it to use them."));
+      $("#fixApply").disabled = plan.status.state === "printing" || plan.status.state === "paused";
+      return;
+    }
     if (!plan.file) { body.replaceChildren(el("div", { class: "msg ok" }, "Nothing to change: Link and every web page in Settings can reach this printer.")); return; }
     fixPlan = plan;
     const needs = plan.status.needs;
@@ -251,7 +257,7 @@ $("#fixApply").onclick = async () => {
     state.access[fixing.id] = r.status; renderPrinters();
     const left = r.status && r.status.needs ? Object.keys(r.status.needs) : [];
     body.replaceChildren(el("div", { class: "msg " + (left.length ? "warn" : "ok") },
-      r.changed ? `Changed ${r.file}` + (r.backup ? ` (backup: ${r.backup})` : "") + `; ${r.restart}. ` : "Nothing needed changing. ",
+      r.changed ? (r.file ? `Changed ${r.file}` + (r.backup ? ` (backup: ${r.backup})` : "") + "; " : "") + `${r.restart}. ` : "Nothing needed changing. ",
       left.length ? "Still missing after the restart: " + left.join(", ") + ". Moonraker may still be starting: press Check in a moment." : "Access checks out now."));
   } catch (e) { body.append(el("div", { class: "msg bad" }, e.message)); }
 };

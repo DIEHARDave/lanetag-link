@@ -378,6 +378,10 @@ def plan_auth_listed(listed: List[ListedFile], before: Dict[str, List[str]], wan
                               listed.index(f) != last_auth))
     for f in cands:
         text = f.text or ""
+        owns = {opt: get_list(text, opt) for opt in want}
+        if all(owns[o] is not None and all(v in owns[o] for v in want[o] + before.get(o, [])) for o in want):
+            # Already written here; Moonraker hasn't been restarted since.
+            return Plan(None, text, text, False, before, {o: owns[o] or [] for o in want})
         usable = True
         for opt in want:
             own = get_list(text, opt)

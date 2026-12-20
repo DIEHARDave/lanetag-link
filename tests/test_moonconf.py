@@ -133,3 +133,17 @@ def test_listed_plan_refuses_unreadable_auth_file():
         assert "use SSH" in str(e)
         return
     raise AssertionError("should refuse")
+
+
+def test_listed_plan_restart_only_when_file_already_has_it():
+    text = "[server]\n\n[authorization]\ncors_domains:\n  http://a.example\n  https://b.example\n"
+    plan = mc.plan_auth_listed(kiln_listing(text), {"cors_domains": ["http://a.example"]},
+                               {"cors_domains": ["https://b.example"]})
+    assert plan.file is None
+
+
+def test_plan_restart_only_when_files_already_have_it():
+    files = {"moonraker.conf": "[authorization]\ncors_domains:\n  https://b.example\n"}
+    # Moonraker still runs the old list, but the files already hold the new one.
+    plan = mc.plan_auth("moonraker.conf", files, {"cors_domains": ["https://b.example"]})
+    assert plan.file is None

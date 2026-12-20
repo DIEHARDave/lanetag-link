@@ -61,7 +61,7 @@ class Moonraker:
 
     async def result(self, method: str, path: str, **kw) -> Any:
         status, body, _ = await self.request(method, path, **kw)
-        if status != 200:
+        if status not in (200, 201):  # uploads answer 201 Created
             msg = ""
             if isinstance(body, dict):
                 msg = (body.get("error") or {}).get("message", "")

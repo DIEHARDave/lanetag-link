@@ -301,10 +301,16 @@ call printers from the browser (Pegboard, PrintWarden Lite) need
   entries are only ever added, and Moonraker isn't restarted while
   printing or paused.
 
-Tested read-only (dry-run plans) 2026-12-20 on AD5X-1 and the C5 (Zmod),
-AD5X-2 and the V400 (Kiln), the T1 and the U1, both routes where SSH
-logins were known. **Not yet tested:** an actual apply and restart, and a
-printer that doesn't trust Link.
+Tested 2026-12-20: dry-run plans on AD5X-1 and the C5 (Zmod), AD5X-2 and
+the V400 (Kiln), the T1 and the U1, both routes where SSH logins were
+known. A real apply through Moonraker on the T1 (one cors_domains entry,
+backup, restart; Klipper stayed ready), then undone by hand. **Not yet
+tested:** a real apply over SSH (and its Moonraker restart), and a printer
+that doesn't trust Link.
+
+If a change is written but Moonraker isn't restarted (a failed restart, or
+an edit made by hand), the plan says "restart only" and apply just
+restarts Moonraker.
 
 ## Security
 

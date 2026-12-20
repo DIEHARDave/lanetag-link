@@ -96,7 +96,7 @@ async def index(request: web.Request) -> web.Response:
     paired = {p["origin"] for p in request.app[STORE].config.get("paired", [])}
     ancestors = " ".join(["'self'"] + sorted(o for o in paired if " " not in o and ";" not in o))
     return web.Response(text=page, content_type="text/html",
-                        headers={"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                        headers={"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                                                             f"script-src 'self'; frame-ancestors {ancestors}",
                                  "Cache-Control": "no-cache"})
 

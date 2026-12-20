@@ -1,4 +1,11 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/lanetag-link-logo-dark.svg">
+  <img alt="LaneTag Link" src="docs/logo/lanetag-link-logo.svg" width="520">
+</picture>
+
 # LaneTag Link
+
+> **Part of the LaneTag family:** see how the readers, plugins, hub and OrcaSlicer plugin work together at [projects.die-hard.net/lanetag](https://projects.die-hard.net/lanetag).
 
 **Early work in progress.** What works so far: finding printers, adding
 them, checking and fixing Moonraker access, and a PN532 or LaneTag Bridge

@@ -11,7 +11,7 @@
     :root { --bg:#14171c; --card:#1d2128; --ink:#e7e9ee; --muted:#98a2b3; --line:#2e333d; --okbg:#143323;
             --ok:#6fd39a; --badbg:#3a1a17; --bad:#ff8a80; --warnbg:#3a2f12; --warn:#f5c451; }
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; } [hidden] { display:none !important; }
   body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
   header { display:flex; align-items:baseline; gap:12px; padding:16px 24px; border-bottom:1px solid var(--line); background:var(--card); }
   header h1 { margin:0; font-size:20px; } header .v { color:var(--muted); font-size:13px; }

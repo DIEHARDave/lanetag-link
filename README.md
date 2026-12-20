@@ -34,31 +34,33 @@ python -m venv .venv
 Options: `--port`, `--settings <folder>`, `--no-browser`. Settings are kept
 in your user's app settings folder (shown on the page).
 
-## Reader and scans
+## The page
 
-**Reader** opens a PN532 board (in HSU/UART mode) or a LaneTag Bridge on a
-USB serial port. **Find reader** tries the ports whose USB chip a reader
-may use, LaneTag Bridges first; nothing else is opened unless you pick it.
-Link reopens the same reader at its next start, wherever it is plugged in.
-A Bridge with a scale shows the weight, with **Tare** (and **Calibrate**
-for an HX711 load cell). To scan with one reader and weigh with another
-Bridge, open the second one under **Scale**.
+Link's page follows LaneTag Station Wi-Fi's: the same look and the same
+**Scan**, **Printers** and **Settings** tabs (Write tag comes later), so
+what you know from the Station works here.
 
-**Spoolman** (under Find printers): **Find Spoolman** asks each printer
-which Spoolman its Moonraker uses and fills in the most used one; you can
-also type the address. With Spoolman set, Link looks each scan's spool up
-(the spool the tag names, else the one its UID is bound to) and sends the
-weight on the scale to it, by lanetag-klipper's rules: the first settled
-weight of 50 g or more within 2 minutes of the scan, again when it changes,
-and never a spool still on the pan from the last one. **Send weight** on a
-scan sends it by hand. Spoolman takes the empty spool's weight off, so set
-it on the spool or filament in Spoolman.
+- **Scan:** pick a printer under **Send scans to**. Each scan goes there as
+  a raw read, the way the Station sends it: the printer's LaneTag for
+  Klipper decodes it, looks it up in Spoolman and asks for a slot on its
+  screen. The slot tiles work as on the Station: click one to put a waiting
+  spool in it, or to send every scan there (**Ask** goes back to the
+  printer asking). With a scale, the **Scale** card shows the weight.
+- **Printers:** your printers with their **Access**, found printers, and
+  **Spoolman**. Names come from Fluidd, else Mainsail, else the name you
+  entered, as in PrintWarden and Pegboard. **Find Spoolman** asks each
+  printer which Spoolman its Moonraker uses and fills in the most used one.
+- **Settings:** the **NFC reader** (a PN532 board in HSU/UART mode or a
+  LaneTag Bridge on a USB serial port; **Find reader** tries the likely
+  ports, Bridges first), the **Scale** (a second Bridge for its scale only,
+  and when weights go to Spoolman), and the web pages Fix access allows.
 
-**Scans** shows each tag as Link decodes it. Pick a printer under **Send
-to** and each scan goes there as a raw read, the way LaneTag Station Wi-Fi
-sends it: the printer's LaneTag for Klipper decodes it, looks it up in
-Spoolman and asks for a slot on its screen (or puts it in the slot you
-picked under **Slot**). You can also pick the slot on Link's page.
+With Spoolman set, Link looks each scan's spool up (the spool the tag
+names, else the one its UID is bound to) and sends the weight on the scale
+to it, by lanetag-klipper's rules: the first settled weight of 50 g or more
+within 2 minutes of the scan, again when it changes, and never a spool
+still on the pan from the last one. Spoolman takes the empty spool's
+weight off, so set it on the spool or filament in Spoolman.
 
 The reader and tag code is lanetag-klipper's, copied into
 `lanetag_link/vendor/lanetag` by `tools/sync-lanetag.sh` (`SOURCE` says

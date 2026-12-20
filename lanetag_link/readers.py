@@ -115,6 +115,11 @@ class ReaderService:
         return {"path": self.path, "state": self.state, "name": self.name,
                 "error": self.error, "bridge": self.bridge, "scale": self.scale}
 
+    def forget(self) -> None:
+        """Read the tag on the reader again (as if it was just put there)."""
+        with self._lock:
+            self._commands.append(("forget", None))
+
     async def scale_command(self, command: Dict[str, Any]) -> str:
         """Tare or calibrate the Bridge's scale, in the reader thread.
         Returns "" or the reason it failed."""
@@ -191,6 +196,9 @@ class ReaderService:
         with self._lock:
             commands, self._commands = self._commands, []
         for command, fut in commands:
+            if command == "forget":
+                reader.forget()
+                continue
             result = reader.scale_command(command)
             self._emit(_resolve, fut, result)
 
@@ -198,7 +206,8 @@ class ReaderService:
         with self._lock:
             commands, self._commands = self._commands, []
         for _, fut in commands:
-            self._emit(_resolve, fut, why)
+            if fut is not None:
+                self._emit(_resolve, fut, why)
 
 
 def _resolve(fut: asyncio.Future, value: Any) -> None:

@@ -129,6 +129,7 @@ class ScanHub:
         self._tasks: set = set()
         self.spoolman: Optional[Spoolman] = None
         self._refs: Dict[int, _Ref] = {}
+        self._bodies: Dict[int, Dict[str, Any]] = {}  # raw reads, for "Send to printer again"
         self._weighing = False
         self.configure_scale(DEFAULT_SCALE)
 
@@ -175,15 +176,34 @@ class ScanHub:
         self.scans.insert(0, entry)
         for old in self.scans[HISTORY:]:
             self._refs.pop(old["id"], None)
+            self._bodies.pop(old["id"], None)
         del self.scans[HISTORY:]
         self.publish("scan", entry)
         if tag.incomplete:
             return entry
+        if tag.kind in SENDABLE_KINDS:
+            self._bodies[entry["id"]] = tag_to_json(tag, reader)
         if self.spoolman is not None:
             self._task(self.find_spool(entry))
-        if self.target.get("printer") and tag.kind in SENDABLE_KINDS:
-            body = tag_to_json(tag, reader, self.target.get("slot") or None)
-            self._task(self.send(entry, self.target["printer"], body))
+        if self.target.get("printer") and entry["id"] in self._bodies:
+            self._task(self.send(entry, self.target["printer"], self._body(entry["id"])))
+        return entry
+
+    def _body(self, scan_id: int) -> Dict[str, Any]:
+        body = dict(self._bodies[scan_id])
+        if self.target.get("slot"):
+            body["slot"] = int(self.target["slot"])
+        return body
+
+    async def resend(self, scan_id: int) -> Dict[str, Any]:
+        """Send a scan to the target printer again (its prompt timed out, or
+        the target changed)."""
+        entry = next((e for e in self.scans if e["id"] == scan_id), None)
+        if entry is None or scan_id not in self._bodies:
+            raise LookupError("that scan is gone")
+        if not self.target.get("printer"):
+            raise ValueError("pick a printer under Send scans to first")
+        await self.send(entry, self.target["printer"], self._body(scan_id))
         return entry
 
     # --- Spoolman and the scale ------------------------------------------------

@@ -278,6 +278,24 @@ async def weigh(request: web.Request) -> web.Response:
     return web.json_response({"scan": entry})
 
 
+async def resend(request: web.Request) -> web.Response:
+    try:
+        entry = await request.app[SCANS].resend(int(request.match_info["sid"]))
+    except LookupError as e:
+        return _err(404, str(e))
+    except ValueError as e:
+        return _err(409, str(e))
+    return web.json_response({"scan": entry})
+
+
+async def rescan(request: web.Request) -> web.Response:
+    service = request.app[READER]
+    if service.state != "connected":
+        return _err(409, "no reader is open")
+    service.forget()
+    return web.json_response({"ok": True})
+
+
 # --- Spoolman -------------------------------------------------------------------
 
 def _spoolman_view(app: web.Application) -> Dict[str, Any]:
@@ -471,6 +489,8 @@ def make_app(store: Store, port: int, open_reader: bool = True) -> web.Applicati
     r.add_post("/api/scale", reader_scale)
     r.add_post("/api/scale/port", scale_open)
     r.add_post("/api/scans/{sid:\\d+}/weigh", weigh)
+    r.add_post("/api/scans/{sid:\\d+}/resend", resend)
+    r.add_post("/api/rescan", rescan)
     r.add_get("/api/spoolman", spoolman_get)
     r.add_get("/api/spoolman/candidates", spoolman_candidates)
     r.add_post("/api/spoolman", spoolman_set)

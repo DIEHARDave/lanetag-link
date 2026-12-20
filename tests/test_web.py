@@ -76,3 +76,4 @@ def test_classify_like_the_station():
     assert classify_moonraker(["AFC", "extruder"], [])["method"] == "afc"
     assert classify_moonraker(["box_stepper slot0"], [])["model"] == "qidi"
     assert classify_moonraker(["extruder"], [])["method"] == "lane_data"
+    assert classify_moonraker(["lanetag_klipper", "ff_nfc", "extruder"], [])["method"] == "lanetag_klipper"

@@ -278,3 +278,22 @@ async def test_embedded_under_another_server(tmp_path):
         assert r.status == 403
         r = await c.get("/lanetag/api/scans", headers={**here, "Origin": PEG})
         assert r.status == 401  # Pegboard Online can still pair with it
+
+
+async def test_headless_by_default_inside_another_server(tmp_path):
+    parent = web.Application()
+    parent.add_subapp("/lanetag/", make_app(Store(tmp_path), PORT, open_reader=False, embedded=True))
+    async with TestClient(TestServer(parent)) as c:
+        here = {"Host": "192.168.1.206:8095"}
+        own = {**here, "Origin": "http://192.168.1.206:8095"}
+        assert (await (await c.get("/lanetag/api/status", headers=here)).json())["readers"] is False
+        r = await c.post("/lanetag/api/readers", headers=own, json={"path": "/dev/ttyUSB0"})
+        assert r.status == 409 and "turn them on" in (await r.json())["error"]
+        r = await c.post("/lanetag/api/settings", headers=own, json={"readers": True})
+        assert (await r.json())["readers"] is True
+        r = await c.post("/lanetag/api/readers", headers=own, json={"path": "/dev/does-not-exist"})
+        assert r.status == 404  # now it tries (no such port here)
+
+
+async def test_readers_on_by_default_on_a_desktop(client):
+    assert (await (await client.get("/api/status", headers=HOST)).json())["readers"] is True

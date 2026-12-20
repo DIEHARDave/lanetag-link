@@ -155,6 +155,12 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
 
 <section id="settings">
   <div class="card">
+    <h2>This computer</h2>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin:0"><input type="checkbox" id="readersOn"> Use tag readers and a scale on this computer (USB)</label>
+    <div class="hint">Off for a server with no reader (such as PrintWarden without one plugged in): Link then opens no ports and shows no Scan tab, and still finds printers, fixes access and serves Pegboard's tools.</div>
+    <div class="msg hidden" id="readersMsg"></div>
+  </div>
+  <div class="card" id="readerCard">
     <h2>NFC reader</h2>
     <div class="grid">
       <div style="grid-column:1/-1"><label for="portSel">Reader (USB serial port)</label><select id="portSel"></select></div>
@@ -164,7 +170,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
     <div class="actions"><button class="btn primary" id="openBtn">Open</button><button class="btn" id="findReader">Find reader</button><button class="btn hidden" id="closeReader">Close</button></div>
     <div class="msg hidden" id="readerMsg"></div>
   </div>
-  <div class="card">
+  <div class="card" id="scaleSetCard">
     <h2>Scale</h2>
     <div class="grid">
       <div style="grid-column:1/-1"><label for="scalePortSel">Scale-only LaneTag Bridge (USB serial port)</label><select id="scalePortSel"></select></div>
@@ -295,6 +301,7 @@ function renderHeader() {
       : sc ? (sc.device || sc.source || "scale") + " " + (sc.state || "off") : sr.name);
   sp2.title = sr.name + (sr.error ? " · " + sr.error : "");
   sp2.className = "pill " + (sr.state === "connected" && sc && sc.state === "connected" ? "ok" : "bad") + (sr.state === "closed" ? " hidden" : "");
+  if (!READERS) sp2.className = "pill hidden";
   const sp = $("spoolmanPill");
   sp.textContent = sm.url ? "Spoolman " + sm.url.replace(/^https?:\/\//, "") : "No Spoolman";
   sp.className = "pill " + (sm.url ? "ok" : "");
@@ -690,8 +697,22 @@ $("saveScale").onclick = async () => {
     setStatus($("scaleSetMsg"), "Saved", true);
   } catch (e) { setStatus($("scaleSetMsg"), e.message, false); }
 };
+// Headless (no readers on this computer): no Scan tab, reader pills or reader settings.
+let READERS = true;
+function applyReaders(on) {
+  READERS = on;
+  $("readersOn").checked = on;
+  document.querySelector('nav button[data-tab="scan"]').hidden = !on;
+  for (const id of ["readerCard", "scaleSetCard", "readerPill"]) $(id).hidden = !on;
+  if (!on) { $("scalePill").classList.add("hidden"); if ($("scan").classList.contains("on")) showTab("printers"); }
+}
+$("readersOn").onchange = async () => {
+  try { const s = await api("api/settings", {readers: $("readersOn").checked}); applyReaders(s.readers); setStatus($("readersMsg"), "Saved", true); loadReaders(); }
+  catch (e) { setStatus($("readersMsg"), e.message, false); }
+};
 async function loadStatus() {
   const s = await api("api/status");
+  applyReaders(s.readers !== false);
   $("version").textContent = "LaneTag Link " + s.version;
   $("folder").textContent = s.settings_folder;
   $("origins").value = s.origins.join("\n"); $("subnets").value = s.subnets.join("\n");

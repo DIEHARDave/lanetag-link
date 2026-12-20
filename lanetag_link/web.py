@@ -104,7 +104,8 @@ async def status(request: web.Request) -> web.Response:
     return web.json_response({"product": "LaneTag Link", "version": __version__, "settings_folder": str(store.folder),
                               "port": store.config["port"], "origins": store.config["origins"],
                               "subnets": store.config["subnets"], "pages": store.config["pages"],
-                              "link_ip": store.config.get("link_ip", ""), "embedded": request.app.get(EMBEDDED, False)})
+                              "link_ip": store.config.get("link_ip", ""), "embedded": request.app.get(EMBEDDED, False),
+                              "readers": readers_on(request.app)})
 
 
 async def settings(request: web.Request) -> web.Response:
@@ -115,6 +116,15 @@ async def settings(request: web.Request) -> web.Response:
             store.config["origins"] = [_clean_origin(o) for o in data["origins"] if str(o).strip()]
         if "pages" in data:
             store.config["pages"] = [_clean_origin(o) for o in data["pages"] if str(o).strip()]
+        if "readers" in data:
+            on = bool(data["readers"])
+            store.config["readers"] = on
+            app = request.app
+            if on:
+                await _open_saved_ports(app)
+            else:
+                await asyncio.to_thread(app[READER].close)
+                await asyncio.to_thread(app[SCALE].close)
         if "link_ip" in data:
             ip = str(data["link_ip"] or "").strip()
             if ip:
@@ -229,6 +239,24 @@ async def reader_status(request: web.Request) -> web.Response:
                               "target": store.config["target"]})
 
 
+def readers_on(app: web.Application) -> bool:
+    """Tag readers and a scale on this computer? Off: headless (a server
+    without them, such as PrintWarden's container): no ports are opened and
+    the page hides the Scan tab and the reader settings. Default: on, except
+    inside another server."""
+    v = app[STORE].config.get("readers")
+    return (not app.get(EMBEDDED, False)) if v is None else bool(v)
+
+
+async def _open_saved_ports(app: web.Application) -> None:
+    store = app[STORE]
+    ports = await asyncio.to_thread(readers.list_serial_ports)
+    for key, svc in (("reader", app[READER]), ("scale", app[SCALE])):
+        path = readers.match_port(store.config[key], ports)
+        if path and path != app[READER].path:
+            svc.open(path)
+
+
 def _port_info(port: Dict[str, Any]) -> Dict[str, Any]:
     return {k: port[k] for k in ("path", "vid", "pid", "serial", "product")}
 
@@ -239,6 +267,8 @@ async def _open_port(request: web.Request, key: str, service: readers.ReaderServ
     store = request.app[STORE]
     data = await _body(request)
     path = str(data.get("path") or "")
+    if path and not readers_on(request.app):
+        return _err(409, "tag readers are off here: turn them on under Settings first")
     if not path:
         await asyncio.to_thread(service.close)
         store.config[key] = {}
@@ -280,6 +310,8 @@ async def scale_open(request: web.Request) -> web.Response:
 
 async def reader_find(request: web.Request) -> web.Response:
     """Probe the likely ports for a PN532 or LaneTag Bridge and open the first."""
+    if not readers_on(request.app):
+        return _err(409, "tag readers are off here: turn them on under Settings first")
     service = request.app[READER]
     await asyncio.to_thread(service.close)
     ports = [p for p in await asyncio.to_thread(readers.list_serial_ports) if p["path"] != request.app[SCALE].path]
@@ -666,12 +698,8 @@ def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool =
 
         app[READER] = readers.ReaderService(loop, hub.on_tag, lambda: changed("reader"))
         app[SCALE] = readers.ReaderService(loop, hub.on_tag, lambda: changed("scale"), role="scale")
-        if open_reader:
-            ports = await asyncio.to_thread(readers.list_serial_ports)
-            for key, svc in (("reader", app[READER]), ("scale", app[SCALE])):
-                path = readers.match_port(store.config[key], ports)
-                if path and path != app[READER].path:
-                    svc.open(path)
+        if open_reader and readers_on(app):
+            await _open_saved_ports(app)
 
     async def on_shutdown(app: web.Application) -> None:
         await asyncio.to_thread(app[READER].close)

@@ -142,6 +142,13 @@ def classify_moonraker(objects: List[str], components: List[str]) -> Dict[str, A
     return {"model": model, "method": method, "label": label, "note": note}
 
 
+def _host_order(f: "Found") -> tuple:
+    try:
+        return (0, ipaddress.ip_address(f.host).packed)
+    except ValueError:
+        return (1, f.host.encode())
+
+
 class Discovery:
     def __init__(self, session: aiohttp.ClientSession):
         self.session = session
@@ -154,8 +161,7 @@ class Discovery:
 
     def snapshot(self) -> Dict[str, Any]:
         return {"running": self.running, "progress": self.progress, "subnets": self.subnets, "error": self.error,
-                "found": [asdict(f) for f in sorted(self.found.values(),
-                                                   key=lambda f: ipaddress.ip_address(f.host))]}
+                "found": [asdict(f) for f in sorted(self.found.values(), key=_host_order)]}
 
     def start(self, extra_subnets: Iterable[str] = ()) -> None:
         if self.running:
@@ -211,7 +217,9 @@ class Discovery:
             k, sep, v = line.partition(":")
             if sep:
                 heads[k.strip().lower()] = v.strip()
-        f = Found(host=heads.get("location") or host, rank=3, kind="bambu", model="bambu", method="bambu",
+        # The address the reply came from, never one the reply names: any
+        # device can send this packet, and its "location" is just text.
+        f = Found(host=host, rank=3, kind="bambu", model="bambu", method="bambu",
                   serial=heads.get("usn", ""))
         f.name = heads.get("devname.bambu.com") or "Bambu " + heads.get("devmodel.bambu.com", "")
         f.note = ("the printer is in cloud mode: turn on LAN Only mode, then enter its access code"

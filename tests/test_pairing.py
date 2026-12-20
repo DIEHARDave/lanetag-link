@@ -29,6 +29,13 @@ async def pair(client, origin=PEG, allow=True):
     return req, await (await client.get(f"/api/pair/{req['id']}", headers={**HOST, "Origin": origin})).json()
 
 
+async def add_printer(client, port):
+    """A printer added on Link's own page (fake Moonraker on 127.0.0.1)."""
+    r = await client.post("/api/printers", headers=HOST, json={"name": "Bench", "host": "127.0.0.1", "moonraker_port": port})
+    assert r.status == 200
+    return (await r.json())["printer"]
+
+
 async def test_preflight_answers_allowed_page_only(client):
     r = await client.options("/api/scans", headers={**FROM_PEG, "Access-Control-Request-Method": "GET",
                                                      "Access-Control-Request-Private-Network": "true"})
@@ -133,10 +140,14 @@ async def test_proxy_passes_allowed_reads_only(client, tmp_path):
         await server.close()
 
 
-async def test_only_allowed_pages_may_frame_links_page(client):
+async def test_only_paired_pages_may_frame_links_page(client):
     r = await client.get("/", headers=HOST)
     csp = r.headers["Content-Security-Policy"]
-    assert "frame-ancestors 'self' https://projects.die-hard.net" in csp
+    assert csp.endswith("frame-ancestors 'self'")  # allowed to ask, not paired: no
+    assert "script-src 'self';" in csp and "unsafe-inline'; frame" not in csp
+    await pair(client)
+    r = await client.get("/", headers=HOST)
+    assert "frame-ancestors 'self' https://projects.die-hard.net" in r.headers["Content-Security-Policy"]
     assert "X-Frame-Options" not in r.headers
     r = await client.get("/api/scans", headers=HOST)
     assert r.headers["X-Frame-Options"] == "DENY"
@@ -158,12 +169,7 @@ async def test_tools_reach_shared_printers_by_address(client):
         via = f"/api/via/127.0.0.1/{server.port}"
         r = await client.get(via + "/server/info", headers=auth)
         assert r.status == 404  # not on Link's list yet
-        share = {"printers": [{"name": "Bench", "url": f"http://127.0.0.1:{server.port}"},
-                              {"name": "bad", "url": "file:///etc/passwd"}]}
-        r = await client.post("/api/printers/share", headers=auth, json=share)
-        assert [p["name"] for p in (await r.json())["added"]] == ["Bench"]
-        r = await client.post("/api/printers/share", headers=auth, json=share)
-        assert (await r.json())["added"] == []  # nothing twice
+        await add_printer(client, server.port)
         r = await client.get(via + "/server/info", headers=auth)
         assert r.status == 200 and (await r.json())["result"]["path"] == "/server/info"
         assert r.headers["Access-Control-Allow-Origin"] == PEG
@@ -192,8 +198,7 @@ async def test_writes_need_the_pages_grant(client):
     try:
         _, got = await pair(client)
         auth = {**FROM_PEG, "Authorization": "Bearer " + got["token"]}
-        await client.post("/api/printers/share", headers=auth,
-                          json={"printers": [{"name": "Bench", "url": f"http://127.0.0.1:{server.port}"}]})
+        await add_printer(client, server.port)
         via = f"/api/via/127.0.0.1/{server.port}"
         from aiohttp import FormData
         def upload():
@@ -243,8 +248,7 @@ async def test_helix_namespaces(client):
     try:
         _, got = await pair(client)
         auth = {**FROM_PEG, "Authorization": "Bearer " + got["token"]}
-        await client.post("/api/printers/share", headers=auth,
-                          json={"printers": [{"name": "Bench", "url": f"http://127.0.0.1:{server.port}"}]})
+        await add_printer(client, server.port)
         via = f"/api/via/127.0.0.1/{server.port}"
         r = await client.get(via + "/server/database/item?namespace=helix-screen&key=home_layout", headers=auth)
         assert r.status == 200  # the Layout Editor's read
@@ -317,9 +321,8 @@ async def test_spoolman_through_link(client):
         via = f"/api/via/127.0.0.1/{server.port}"
         r = await client.get(via + "/api/v1/spool/27", headers=auth)
         assert r.status == 404  # a Spoolman Link doesn't know
-        r = await client.post("/api/printers/share", headers=auth,
-                              json={"printers": [], "spoolman": f"127.0.0.1:{server.port}"})
-        assert (await r.json())["spoolman"] == f"http://127.0.0.1:{server.port}"
+        from lanetag_link.web import STORE
+        client.server.app[STORE].config["spoolman_shared"] = [f"http://127.0.0.1:{server.port}"]
         r = await client.get(via + "/api/v1/spool/27?allow_archived=false", headers=auth)
         assert r.status == 200 and (await r.json())["id"] == 27
         assert seen[-1][:2] == ("GET", "/api/v1/spool/27?allow_archived=false")

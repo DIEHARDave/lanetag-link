@@ -5,17 +5,20 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import re
 from importlib import resources
-from urllib.parse import urlencode
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlencode
 
 import aiohttp
 from aiohttp import web
+from yarl import URL
 
 from . import __version__, access, readers
 from .discovery import Discovery
 from .moonraker import Moonraker, MoonrakerError
 from .scans import PrinterPlugin, ScanHub
+from . import proxyguard as pg
 from . import spoolman as sm
 from . import stations as st
 from .pairing import GRANTS, Pairing, write_grant
@@ -88,12 +91,19 @@ def _clean_origin(o: str) -> str:
 
 async def index(request: web.Request) -> web.Response:
     page = resources.files("lanetag_link").joinpath("static/index.html").read_text(encoding="utf-8")
-    # Only the web pages allowed under Settings (Pegboard) may show Link's page
-    # in a frame, its LaneTag tab; nothing else can (clickjacking).
-    ancestors = " ".join(["'self'"] + [o for o in request.app[STORE].config.get("pages", []) if " " not in o and ";" not in o])
+    # Only paired web pages (Pegboard's LaneTag tab) and the server Link runs
+    # in may show Link's page in a frame; nothing else can (clickjacking).
+    paired = {p["origin"] for p in request.app[STORE].config.get("paired", [])}
+    ancestors = " ".join(["'self'"] + sorted(o for o in paired if " " not in o and ";" not in o))
     return web.Response(text=page, content_type="text/html",
                         headers={"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                                                            f"script-src 'self' 'unsafe-inline'; frame-ancestors {ancestors}"})
+                                                            f"script-src 'self'; frame-ancestors {ancestors}",
+                                 "Cache-Control": "no-cache"})
+
+
+async def app_js(request: web.Request) -> web.Response:
+    js = resources.files("lanetag_link").joinpath("static/app.js").read_text(encoding="utf-8")
+    return web.Response(text=js, content_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 
 async def status(request: web.Request) -> web.Response:
@@ -432,12 +442,10 @@ async def pages_remove(request: web.Request) -> web.Response:
     return await pages_list(request)
 
 
-def _proxy_allowed(path: str, query) -> Optional[str]:
-    """None when Link passes this read on, else why not."""
+def _proxy_allowed(path: str, query: Dict[str, str]) -> Optional[str]:
+    """None when Link passes this read on, else why not (path already checked)."""
     if path not in PROXY_PATHS and not path.startswith(PROXY_PREFIXES):
         return f"Link doesn't pass {path} on (paired pages get a fixed set of reads)"
-    if ".." in path.split("/"):
-        return "no .. in paths"
     if path == "server/database/item" and query.get("namespace") not in PROXY_NAMESPACES:
         return "Link doesn't pass that database namespace on"
     return None
@@ -448,8 +456,10 @@ async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.S
     GET: the allowed reads. POST/DELETE: the changes in pairing.WRITE_RULES,
     only with the grant the page has on Link's page."""
     path = path.strip("/")
-    if ".." in path.split("/"):
-        return _err(403, "no .. in paths")
+    why = pg.check_path(path)
+    query, why_q = pg.checked_query(request)
+    if why or why_q:
+        return _err(403, why or why_q)
     write = request.method != "GET"
     if write:
         grant = write_grant(request.method, path)
@@ -460,11 +470,21 @@ async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.S
             return _err(403, f"{page['name']} may not {GRANTS[grant][0].lower() + GRANTS[grant][1:]} through LaneTag Link "
                              "yet: allow it on LaneTag Link's page, Settings > Web pages that use Link")
     else:
-        why = _proxy_allowed(path, request.query)
+        why = _proxy_allowed(path, query)
         if why:
             return _err(403, why)
-    query = [(k, v) for k, v in request.query.items() if k != "token"]
-    url = f"http://{p['host']}:{int(p.get('moonraker_port') or 7125)}/{path}" + ("?" + urlencode(query) if query else "")
+        # Config files can hold secrets (power devices, MQTT, notifier URLs):
+        # reading them takes the "files" grant, except HelixScreen's own folder
+        # (layouts, plugin manifests and icons).
+        page = request.get(PAGE)
+        secret_read = path == "server/config" or (path.startswith("server/files/config/") and
+                                                  not path.startswith("server/files/config/helixscreen/"))
+        if secret_read and page is not None and "files" not in page.get("grants", []):
+            return _err(403, f"{page['name']} may not read the printer's config files through LaneTag Link yet: "
+                             "allow \"Change files on printers\" for it on LaneTag Link's page")
+    url, why = pg.build_url("http", p["host"], int(p.get("moonraker_port") or 7125), path, query)
+    if why:
+        return _err(403, why)
     key = request.app[STORE].secret(p["id"], "api_key")
     headers = {"X-Api-Key": key} if key else {}
     kw: Dict[str, Any] = {}
@@ -475,10 +495,12 @@ async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.S
             # A small JSON body: only the tools' own namespaces.
             raw = await request.read()
             try:
-                ns = json.loads(raw or b"{}").get("namespace") or request.query.get("namespace")
+                body_ns = json.loads(raw or b"{}").get("namespace")
             except (ValueError, AttributeError):
-                ns = None
-            if ns not in WRITE_NAMESPACES:
+                return _err(400, "send the database item as JSON")
+            # The body's and the query's namespace (Moonraker reads both) must agree.
+            names = {n for n in (body_ns, query.get("namespace")) if n}
+            if len(names) != 1 or names.pop() not in WRITE_NAMESPACES:
                 return _err(403, "Link doesn't pass writes to that database namespace on")
             kw["data"] = raw
         else:
@@ -487,10 +509,10 @@ async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.S
         async with request.app[SESSION].request(request.method, url, headers=headers, **kw,
                                                 timeout=aiohttp.ClientTimeout(total=300 if write else 15,
                                                                               connect=3)) as r:
-            body = await r.read()
-            return web.Response(body=body, status=r.status,
-                                content_type=(r.content_type or "application/octet-stream"),
-                                charset=r.charset)
+            body = await pg.read_limited(r)
+            if body is None:
+                return _err(502, "the printer's answer is too large to pass on")
+            return pg.safe_response(r, body)
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
         return _err(502, f"no answer from {p['host']}: {e.__class__.__name__}")
 
@@ -498,7 +520,10 @@ async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.S
 async def proxy(request: web.Request) -> web.StreamResponse:
     """GET /api/printers/{pid}/moonraker/{path}?...: a read from the printer's
     Moonraker, for a paired page. Only allowed reads, only printers on the list."""
-    return await _proxy_to(request, _printer(request), request.match_info["path"])
+    p = _printer(request)
+    if p.get("pending"):
+        return _err(403, "that printer was shared by a web page and isn't approved on LaneTag Link's page yet")
+    return await _proxy_to(request, p, request.match_info["path"])
 
 
 def _known_spoolman(app: web.Application, host: str, port: int) -> Optional[str]:
@@ -518,8 +543,10 @@ def _known_spoolman(app: web.Application, host: str, port: int) -> Optional[str]
 async def _spoolman_to(request: web.Request, base: str, path: str) -> web.StreamResponse:
     """A request to Spoolman's API (api/v1/...), answered as Spoolman answered.
     Reads pass; changes only with the page's "spoolman" grant."""
-    if ".." in path.split("/"):
-        return _err(403, "no .. in paths")
+    why = pg.check_path(path)
+    query, why_q = pg.checked_query(request)
+    if why or why_q or not path.startswith("api/v1/"):
+        return _err(403, why or why_q or "only Spoolman's api/v1 is passed on")
     page = request.get(PAGE)
     if request.method != "GET":
         if page is None:
@@ -527,8 +554,10 @@ async def _spoolman_to(request: web.Request, base: str, path: str) -> web.Stream
         if "spoolman" not in page.get("grants", []):
             return _err(403, f"{page['name']} may not change spools and filaments in Spoolman through LaneTag Link "
                              "yet: allow it on LaneTag Link's page, Settings > Web pages that use Link")
-    query = [(k, v) for k, v in request.query.items() if k != "token"]
-    url = f"{base}/{path}" + ("?" + urlencode(query) if query else "")
+    b = URL(base)
+    url, why = pg.build_url(b.scheme, b.host, b.port, path, query)
+    if why:
+        return _err(403, why)
     headers: Dict[str, str] = {}
     kw: Dict[str, Any] = {}
     if request.method != "GET":
@@ -538,9 +567,10 @@ async def _spoolman_to(request: web.Request, base: str, path: str) -> web.Stream
     try:
         async with request.app[SESSION].request(request.method, url, headers=headers, **kw,
                                                 timeout=aiohttp.ClientTimeout(total=60, connect=3)) as r:
-            body = await r.read()
-            return web.Response(body=body, status=r.status,
-                                content_type=(r.content_type or "application/octet-stream"), charset=r.charset)
+            body = await pg.read_limited(r)
+            if body is None:
+                return _err(502, "Spoolman's answer is too large to pass on")
+            return pg.safe_response(r, body)
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
         return _err(502, f"no answer from Spoolman at {base}: {e.__class__.__name__}")
 
@@ -557,7 +587,7 @@ async def proxy_via(request: web.Request) -> web.StreamResponse:
             return _err(404, f"{host}:{port} is not a Spoolman LaneTag Link knows (Pegboard shares its own)")
         return await _spoolman_to(request, base, path)
     for p in request.app[STORE].printers:
-        if p.get("host", "").lower() == host and int(p.get("moonraker_port") or 7125) == port:
+        if p.get("host", "").lower() == host and int(p.get("moonraker_port") or 7125) == port and not p.get("pending"):
             return await _proxy_to(request, p, request.match_info["path"])
     return _err(404, f"{host}:{port} is not on LaneTag Link's printer list")
 
@@ -569,8 +599,9 @@ async def share_printers(request: web.Request) -> web.Response:
     from urllib.parse import urlsplit
     store = request.app[STORE]
     data = await _body(request)
+    page = request.get(PAGE)  # None: Link's own page (PrintWarden's Pegboard), no approval needed
     have = {(p.get("host", "").lower(), int(p.get("moonraker_port") or 7125)) for p in store.printers}
-    added = []
+    added, refused = [], []
     for item in (data.get("printers") or [])[:100]:
         try:
             u = urlsplit(str(item.get("url") or ""))
@@ -579,8 +610,14 @@ async def share_printers(request: web.Request) -> web.Response:
             continue
         if u.scheme != "http" or not host or (host, port) in have:
             continue
+        if page is not None and not lan_host(host):
+            refused.append(host)
+            continue
+        # From another web page: waits for approval on Link's page before Link
+        # talks to it for a page.
         p = store.upsert_printer({"name": str(item.get("name") or host)[:60], "host": host,
-                                  "moonraker_port": port, "kind": "moonraker"})
+                                  "moonraker_port": port, "kind": "moonraker", "pending": page is not None,
+                                  "shared_by": page["name"] if page else ""})
         have.add((host, port))
         added.append(store.public_printer(p))
     # Pegboard's Spoolman ("workshop.spoolman"), so the tools reach it through Link too.
@@ -590,10 +627,54 @@ async def share_printers(request: web.Request) -> web.Response:
             sm_url = sm.clean_url(sm_url)
         except sm.SpoolmanError:
             sm_url = ""
-    if sm_url and sm_url not in store.config.setdefault("spoolman_shared", []):
-        store.config["spoolman_shared"] = (store.config["spoolman_shared"] + [sm_url])[-4:]
+    if sm_url and page is not None and not lan_host(URL(sm_url).host or ""):
+        refused.append(sm_url)
+        sm_url = ""
+    known = store.config.setdefault("spoolman_shared", []) + [store.config["spoolman"].get("url", "")]
+    pending = store.config.setdefault("spoolman_pending", [])
+    if sm_url and sm_url not in known and sm_url not in pending:
+        if page is None:
+            store.config["spoolman_shared"] = (store.config["spoolman_shared"] + [sm_url])[-4:]
+        else:
+            store.config["spoolman_pending"] = (pending + [sm_url])[-4:]
         store.save()
-    return web.json_response({"added": added, "spoolman": sm_url})
+    if added or sm_url:
+        request.app[SCANS].publish("pending", {})
+    return web.json_response({"added": added, "spoolman": sm_url, "refused": refused,
+                              "note": "shared printers and Spoolman wait for approval on LaneTag Link's page"})
+
+
+def lan_host(host: str) -> bool:
+    """A printer or Spoolman a web page may share: a private LAN address (not
+    loopback or link-local), or a .local / single-label host name."""
+    host = host.strip("[]").lower()
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return bool(re.fullmatch(r"[a-z0-9-]+(\.local)?", host)) and host != "localhost"
+    return ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified)
+
+
+async def approve_printer(request: web.Request) -> web.Response:
+    """Link's page: use a printer a web page shared (Remove ignores it)."""
+    p = _printer(request)
+    p["pending"] = False
+    request.app[STORE].save()
+    return web.json_response({"printer": request.app[STORE].public_printer(p)})
+
+
+async def spoolman_pending(request: web.Request) -> web.Response:
+    """Link's page: {"url": ..., "approve": true|false} for a shared Spoolman."""
+    store = request.app[STORE]
+    data = await _body(request)
+    url = str(data.get("url") or "")
+    if url not in store.config.get("spoolman_pending", []):
+        return _err(404, "no such shared Spoolman")
+    store.config["spoolman_pending"].remove(url)
+    if data.get("approve"):
+        store.config["spoolman_shared"] = (store.config.get("spoolman_shared", []) + [url])[-4:]
+    store.save()
+    return web.json_response({"pending": store.config["spoolman_pending"], "shared": store.config["spoolman_shared"]})
 
 
 # --- LaneTag Stations -----------------------------------------------------------
@@ -632,6 +713,10 @@ async def station_save(request: web.Request) -> web.Response:
     if sid and old is None:
         return _err(404, "no such Station")
     pw = data.get("password")
+    # A saved password never follows a Station to another address.
+    moved = old is not None and old["host"] != host
+    if moved and pw is None:
+        pw = ""
     password = (pw if pw is not None else
                 store.secrets.get("station:" + sid, {}).get("password", "") if sid else "")
     try:
@@ -701,7 +786,8 @@ async def station_action(request: web.Request) -> web.Response:
 
 def _spoolman_view(app: web.Application) -> Dict[str, Any]:
     store = app[STORE]
-    return {"url": store.config["spoolman"].get("url", ""), "scale": store.config["scale_send"]}
+    return {"url": store.config["spoolman"].get("url", ""), "scale": store.config["scale_send"],
+            "shared": store.config.get("spoolman_shared", []), "pending": store.config.get("spoolman_pending", [])}
 
 
 async def spoolman_get(request: web.Request) -> web.Response:
@@ -762,7 +848,8 @@ async def target(request: web.Request) -> web.Response:
     data = await _body(request)
     pid = str(data.get("printer") or "")
     if pid and pid != "page":
-        _printer_or_404(request.app, pid)
+        if _printer_or_404(request.app, pid).get("pending"):
+            return _err(409, "that printer was shared by a web page and isn't approved on LaneTag Link's page yet")
     slot = data.get("slot") or 0
     if not isinstance(slot, int) or slot < 0 or slot > 64:
         return _err(400, "slot must be 0 (ask on the printer) or a slot number")
@@ -808,6 +895,8 @@ async def events(request: web.Request) -> web.StreamResponse:
 
 async def _plugin_call(request: web.Request, endpoint: str, body: Dict[str, Any], method: str = "POST"):
     p = _printer(request)
+    if p.get("pending"):
+        return _err(403, "that printer was shared by a web page and isn't approved on LaneTag Link's page yet")
     try:
         return web.json_response({"result": await _plugin(request.app, p["id"]).call(endpoint, body, method)})
     except MoonrakerError as e:
@@ -836,7 +925,8 @@ async def printer_cancel(request: web.Request) -> web.Response:
 def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool = False) -> web.Application:
     """Link's app. embedded=True: a sub-application of another aiohttp server
     (PrintWarden mounts it at /lanetag/); see security.make_middleware."""
-    app = web.Application(middlewares=[make_middleware(port, lambda: app.get(PAIRING), embedded=embedded)],
+    app = web.Application(middlewares=[make_middleware(port, lambda: app.get(PAIRING), embedded=embedded,
+                                                       more_hosts=lambda: store.config.get("hosts", []))],
                           client_max_size=1024 * 1024)
     app[STORE] = store
     app[EMBEDDED] = embedded
@@ -877,6 +967,7 @@ def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool =
     app.on_cleanup.append(on_cleanup)
     r = app.router
     r.add_get("/", index)
+    r.add_get("/app.js", app_js)
     r.add_get("/api/status", status)
     r.add_post("/api/settings", settings)
     r.add_get("/api/printers", printers)
@@ -910,6 +1001,8 @@ def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool =
     r.add_put("/api/via/{host}/{port:\\d+}/{path:.+}", proxy_via)
     r.add_post("/api/pages/paired/{page}/grants", pages_grants)
     r.add_post("/api/printers/share", share_printers)
+    r.add_post("/api/printers/{pid}/approve", approve_printer)
+    r.add_post("/api/spoolman/pending", spoolman_pending)
     r.add_get("/api/stations", stations_list)
     r.add_post("/api/stations", station_save)
     r.add_post("/api/stations/{sid}/delete", station_delete)

@@ -42,6 +42,8 @@ PRINTER_FIELDS = {
     "moonraker_conf": str,  # moonraker.conf path on the printer ("" = find it)
     "conf_target": str,  # file to write [authorization] changes to ("" = pick)
     "restart_cmd": str,  # SSH command that restarts Moonraker ("" = try the usual ones)
+    "pending": bool,  # shared by a web page and not approved on Link's page yet: not used
+    "shared_by": str,  # the web page that shared it
 }
 SECRET_FIELDS = ("ssh_password", "api_key")
 
@@ -165,8 +167,15 @@ class Store:
         if pid:
             old = self.printer(pid)
         p = clean_printer(raw, old)
-        if old is not None and old.get("host") != p["host"]:
+        moved = old is not None and (old.get("host") != p["host"] or
+                                     int(old.get("moonraker_port") or 7125) != int(p.get("moonraker_port") or 7125))
+        if moved:
             p["ssh_host_key"] = ""  # a new address means a new host key
+            # Saved secrets never follow a printer to another address: they
+            # would be sent there. Entered again with the change, they stay.
+            for key in SECRET_FIELDS:
+                if not raw.get(key):
+                    self.secrets.get(p["id"], {}).pop(key, None)
         if old is None:
             self.printers.append(p)
         else:

@@ -19,6 +19,9 @@ use it through the user's browser:
 
 from __future__ import annotations
 
+import ipaddress
+import os
+import re
 from typing import Callable, Iterable, Optional, Set
 
 from aiohttp import web
@@ -40,6 +43,27 @@ def allowed_hosts(port: int, extra: Iterable[str] = ()) -> Set[str]:
         hosts |= set(LOCAL_NAMES)
     hosts |= set(extra)
     return hosts
+
+
+def lan_host_name(host: str, extra: Iterable[str] = ()) -> bool:
+    """A Host header Link accepts when it runs inside another server: names
+    DNS rebinding can't use. An attacker's own domain pointed at the server
+    is refused; IP addresses, localhost, .local and single-label names (and
+    any listed in LANETAG_LINK_HOSTS or the "hosts" setting) are fine."""
+    name = host.lower()
+    if name.startswith("["):
+        name = name.split("]", 1)[0] + "]"
+    else:
+        name = name.rsplit(":", 1)[0] if name.count(":") == 1 else name
+    bare = name.strip("[]")
+    if name in {h.lower() for h in extra} or bare in {h.lower() for h in extra}:
+        return True
+    try:
+        ipaddress.ip_address(bare)
+        return True
+    except ValueError:
+        pass
+    return bare == "localhost" or bare.endswith(".local") or bool(re.fullmatch(r"[a-z0-9-]+", bare))
 
 
 def _cors(resp: web.StreamResponse, origin: str) -> None:
@@ -70,7 +94,7 @@ def _token(request: web.Request) -> str:
 
 
 def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_hosts: Iterable[str] = (),
-                    embedded: bool = False):
+                    embedded: bool = False, more_hosts: Callable[[], Iterable[str]] = lambda: ()):
     """embedded: Link runs inside another server (PrintWarden, under /lanetag/),
     reached by that server's own address: any Host, and Link's own page is
     whatever page that server serves (same origin as the request)."""
@@ -85,7 +109,20 @@ def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_h
         host = (request.headers.get("Host") or "").lower()
         if not embedded and host not in hosts:
             return web.Response(status=421, text="LaneTag Link: unknown host name\n")
+        if embedded:
+            named = [h.strip() for h in os.environ.get("LANETAG_LINK_HOSTS", "").split(",") if h.strip()]
+            if not lan_host_name(host, [*named, *more_hosts()]):
+                return web.Response(status=421, text="LaneTag Link: unknown host name (add it to LANETAG_LINK_HOSTS)\n")
         origin = request.headers.get("Origin")
+        # Browsers say where a request comes from (Sec-Fetch-*). The API is
+        # never opened as a page (a proxied answer must not become one), and a
+        # request from another site always comes as CORS, with an Origin:
+        # no-cors requests (<img>, forms, scripts) from other sites are refused.
+        if "/api/" in request.path:
+            if request.headers.get("Sec-Fetch-Mode") == "navigate":
+                return web.Response(status=403, text="LaneTag Link: open Link's page, not its API\n")
+            if origin is None and request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+                return web.Response(status=403, text="LaneTag Link: other web pages can't use this API\n")
         mine = own | {f"{request.scheme}://{host}"} if embedded else own
         other = origin is not None and origin.lower() not in mine
         if other:

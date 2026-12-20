@@ -197,6 +197,9 @@ class SshFiles:
         return moonconf.plan_auth(main, files, want, prefer=printer.get("conf_target") or None), main
 
     async def write(self, path: str, text: str, is_new: bool, main: str) -> Optional[str]:
+        why = ssh_write_refused(path)
+        if why:
+            raise AccessError(why)
         return await self.sh.write(path, text, _backup_suffix(), owner_like=main)
 
     async def restart(self, printer: Dict[str, Any]) -> str:
@@ -249,7 +252,10 @@ async def plan(session: aiohttp.ClientSession, store: Store, printer: Dict[str, 
 
 async def apply(session: aiohttp.ClientSession, store: Store, printer: Dict[str, Any], route: str = "auto",
                 expect_diff: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
-    """Make the change ``plan`` showed, restart Moonraker, check again."""
+    """Make the change ``plan`` showed, restart Moonraker, check again. The
+    plan's diff is required: what is written is always what was shown."""
+    if expect_diff is None:
+        raise AccessError("look at the change first (plan), then apply that one")
     status = await check(session, store, printer)
     if not status["reachable"]:
         raise AccessError(status["error"] or "the printer's Moonraker doesn't answer")
@@ -276,6 +282,26 @@ async def apply(session: aiohttp.ClientSession, store: Store, printer: Dict[str,
     after = await _wait_for_moonraker(session, store, printer)
     return {"changed": True, "route": fs.route, "file": p.file, "backup": backup, "restart": restarted,
             "status": after}
+
+
+# Over SSH Link writes as the printer's user (often root): only config files,
+# never where an [include] could point it at the system's own folders.
+# (Printers keep configs in /home/*/printer_data, /root/printer_data,
+# /usr/data (Zmod, Creality), /opt/config, /oem/printer_data, /home/klipper...)
+_SYSTEM_DIRS = ("/etc/", "/bin/", "/sbin/", "/lib", "/boot/", "/proc/", "/sys/", "/dev/", "/run/",
+                "/usr/bin/", "/usr/sbin/", "/usr/lib", "/usr/share/", "/usr/local/bin/", "/usr/local/lib",
+                "/var/spool/", "/var/lib/", "/root/.", "/home/root/.")
+
+
+def ssh_write_refused(path: str) -> Optional[str]:
+    norm = posixpath.normpath(path)
+    if not norm.startswith("/") or norm != path.rstrip("/"):
+        return f"won't write {path}: not a plain absolute path"
+    if not norm.endswith((".conf", ".cfg")):
+        return f"won't write {path}: Fix access only writes .conf and .cfg files"
+    if norm.startswith(_SYSTEM_DIRS) or "/." in norm:
+        return f"won't write {path}: outside the printer's config folders"
+    return None
 
 
 async def _wait_for_moonraker(session, store, printer, timeout: float = 45.0) -> Dict[str, Any]:

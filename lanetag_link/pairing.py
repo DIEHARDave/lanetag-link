@@ -55,7 +55,7 @@ PAGE_ROUTES = {
 # user allows that kind for that page on Link's page (Settings > Web pages
 # that use Link). Anything not listed here is never passed on.
 GRANTS = {
-    "files": "Change files on printers (plugin installs, layouts)",
+    "files": "Read and change files on printers: plugin installs, layouts (config files can run code on the printer)",
     "printer": "Send G-code and control prints",
     "system": "Restart and update printer software and plugins",
     "spoolman": "Change spools and filaments in Spoolman",

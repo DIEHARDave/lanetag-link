@@ -88,6 +88,27 @@ which version). Change it in lanetag-klipper and sync; only
 `vendor/lanetag/transport/` (pyserial in place of termios and usbfs) is
 Link's own.
 
+## Security
+
+- Desktop: Link listens on 127.0.0.1 only and answers only its own names
+  (localhost), so other computers and DNS rebinding can't reach it.
+- Inside PrintWarden: Host names that DNS rebinding can't use only (IP
+  addresses, `.local` and single-word names; more in `LANETAG_LINK_HOSTS`).
+  Like PrintWarden itself it has no login: anyone on your network can use it.
+- Other web pages: only listed ones may ask to pair; pairing takes your
+  Allow on Link's page with a matching code; a paired page gets a fixed set
+  of routes, reads, and only the kinds of changes you tick for it. Printers
+  and a Spoolman a page shares (private addresses only) wait for your
+  approval. Only paired pages may show Link's page in a frame, and there
+  pairing, permissions, approvals, Settings and Fix access open only in
+  Link's own tab.
+- The proxies pass plain paths only (no encoded or `..` segments), no
+  repeated query keys, config-file reads only with the files permission,
+  and never answer anything a browser would run as a page.
+- Saved passwords and API keys never follow a printer or Station to a new
+  address. Fix access writes only what its diff showed, and over SSH only
+  `.conf`/`.cfg` files outside system folders.
+
 ## LaneTag Stations
 
 Link can be the page for a LaneTag Station Wi-Fi on the network: add it

@@ -31,6 +31,7 @@ PAGE_ROUTES = {
     ("GET", "/api/scans"),
     ("GET", "/api/events"),
     ("GET", "/api/discover"),
+    ("POST", "/api/discover"),
     ("GET", "/api/spoolman"),
     ("GET", "/api/printers/{pid}/slots"),
     ("GET", "/api/printers/{pid}/moonraker/{path}"),

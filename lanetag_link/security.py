@@ -111,7 +111,8 @@ def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_h
                 return web.Response(status=415, text="LaneTag Link: send JSON\n")
         resp = await handler(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-        resp.headers.setdefault("X-Frame-Options", "DENY")
+        if "frame-ancestors" not in resp.headers.get("Content-Security-Policy", ""):
+            resp.headers.setdefault("X-Frame-Options", "DENY")  # the page itself names who may frame it
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         return resp
 

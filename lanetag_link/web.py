@@ -77,9 +77,12 @@ def _clean_origin(o: str) -> str:
 
 async def index(request: web.Request) -> web.Response:
     page = resources.files("lanetag_link").joinpath("static/index.html").read_text(encoding="utf-8")
+    # Only the web pages allowed under Settings (Pegboard) may show Link's page
+    # in a frame, its LaneTag tab; nothing else can (clickjacking).
+    ancestors = " ".join(["'self'"] + [o for o in request.app[STORE].config.get("pages", []) if " " not in o and ";" not in o])
     return web.Response(text=page, content_type="text/html",
                         headers={"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                                                            "script-src 'self' 'unsafe-inline'; frame-ancestors 'none'"})
+                                                            f"script-src 'self' 'unsafe-inline'; frame-ancestors {ancestors}"})
 
 
 async def status(request: web.Request) -> web.Response:

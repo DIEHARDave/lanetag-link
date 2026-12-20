@@ -131,3 +131,12 @@ async def test_proxy_passes_allowed_reads_only(client, tmp_path):
         assert len(seen) == 2
     finally:
         await server.close()
+
+
+async def test_only_allowed_pages_may_frame_links_page(client):
+    r = await client.get("/", headers=HOST)
+    csp = r.headers["Content-Security-Policy"]
+    assert "frame-ancestors 'self' https://projects.die-hard.net" in csp
+    assert "X-Frame-Options" not in r.headers
+    r = await client.get("/api/scans", headers=HOST)
+    assert r.headers["X-Frame-Options"] == "DENY"

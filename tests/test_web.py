@@ -153,3 +153,8 @@ async def test_link_ip_setting(client):
     assert r.status == 400
     r = await client.post("/api/settings", headers=HOST, json={"link_ip": "192.168.1.206"})
     assert r.status == 200 and (await r.json())["link_ip"] == "192.168.1.206"
+
+
+async def test_page_only_target(client):
+    r = await client.post("/api/target", headers=HOST, json={"printer": "page", "slot": 0})
+    assert r.status == 200 and (await r.json())["target"]["printer"] == "page"

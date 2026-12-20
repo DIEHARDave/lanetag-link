@@ -202,3 +202,25 @@ async def test_undo_puts_back_the_amount_before_the_scan(fake):
     assert entry["weight"]["undone"] and not entry["weight"]["can_undo"]
     with pytest.raises(ValueError, match="no weight"):
         await hub.undo_weight(entry["id"])
+
+
+async def test_page_only_sends_nothing(fake):
+    session, url, measured = fake
+    sent = []
+
+    class Plugin:
+        async def call(self, endpoint, body=None, method="POST"):
+            sent.append(endpoint)
+            return {"accepted": True, "id": "x"}
+
+    hub = scans.ScanHub(session, lambda pid: Plugin())
+    hub.set_spoolman(url)
+    hub.target = {"printer": "page", "slot": 0}
+    entry = hub.on_tag(openspool_tag(), "PN532")
+    await _settle(hub)
+    assert entry["page_only"] and entry["spool"] is None and sent == []
+    hub.on_scale({"state": "connected", "grams": 702, "settled": True, "moves": 2})
+    await _settle(hub)
+    assert measured == []
+    with pytest.raises(ValueError, match="test scans"):
+        await hub.weigh(entry["id"])

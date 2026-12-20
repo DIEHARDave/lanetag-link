@@ -306,6 +306,19 @@ const targetPrinter = () => printers.find(p => p.id === rd.target.printer);
 // --- header -----------------------------------------------------------------
 function renderHeader() {
   const r = rd.reader, pill = $("readerPill");
+  if (typeof SRC !== "undefined" && SRC !== "local") {
+    const x = stOf(), ok = stat && stat.reader && stat.reader.ok;
+    pill.hidden = false;
+    pill.textContent = (x ? x.name : "Station") + ": " + (stErr ? "not answering" : !stat ? "connecting…" : ok ? stat.reader.name : "reader not working");
+    pill.title = "LaneTag Station" + (x ? " at " + x.host : "") + (stErr ? "\n" + stErr : stat && stat.reader && stat.reader.error ? "\n" + stat.reader.error : "");
+    pill.className = "pill " + (stat && !stErr && ok ? "ok" : "bad");
+    $("scalePill").classList.add("hidden");
+    const sp0 = $("spoolmanPill");
+    sp0.textContent = sm.url ? "Spoolman " + sm.url.replace(/^https?:\/\//, "") : "No Spoolman";
+    sp0.className = "pill " + (sm.url ? "ok" : "");
+    return;
+  }
+  pill.hidden = !READERS;
   pill.textContent = r.state === "connected" ? r.name : r.state === "closed" ? "No reader" : r.error || "Reader not answering";
   pill.title = r.error || "";
   pill.className = "pill " + (r.state === "connected" ? "ok" : "bad");
@@ -328,20 +341,20 @@ function renderHeader() {
 function renderTarget() {
   if (SRC !== "local") return stTarget();
   const sel = $("target");
-  const opts = `<option value="">Nowhere: just read tags</option>` +
+  const opts = `<option value="page">This page only (test scans)</option><option value="">${sm.url ? "No printer (Spoolman only)" : "No printer"}</option>` +
     printers.filter(p => p.kind === "moonraker").map(p => `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(describePrinter(p))}</option>`).join("");
   if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
   if (document.activeElement !== sel) sel.value = rd.target.printer || "";
   const p = targetPrinter(), sl = p && slots[p.id], fixed = rd.target.slot;
   const label = n => ((sl && sl.slots || []).find(x => x.slot === n) || {}).label || "slot " + n;
-  $("targetHint").textContent = !printers.length ? "Add a printer on the Printers tab." :
-    !p ? "Scans are read here" + (sm.url ? " and looked up in Spoolman." : ".") :
+  $("targetHint").textContent = rd.target.printer === "page" ? "Test scans: each tag shows here and goes nowhere, no printer and no Spoolman." :
+    !p ? (sm.url ? "Scans are looked up in Spoolman, and the scale's weights go to their spools; no printer." : "Scans show here; no printer." + (printers.length ? "" : " Add printers on the Printers tab.")) :
     fixed ? `This reader is fixed to ${label(fixed)}: scans go straight into it.` :
     isPlugin(p) ? "Scans go straight to the printer, which asks for the slot on its screen." :
     "This printer has no LaneTag for Klipper: Link can send scans only to printers that have it, for now.";
 }
 $("target").onchange = async () => {
-  if (SRC !== "local") { try { await stApi("active", {printer: +$("target").value}); } catch (e) { setStatus($("scanStatus"), e.message, false); } return pollStation(); }
+  if (SRC !== "local") { try { const v = $("target").value; await (v === "page" ? stApi("page_only", {on: true}) : stApi("active", {printer: +v})); } catch (e) { setStatus($("scanStatus"), e.message, false); } return pollStation(); }
   try { rd.target = (await api("api/target", {printer: $("target").value, slot: 0})).target; } catch (e) { setStatus($("scanStatus"), e.message, false); }
   renderTarget(); loadSlots(true);
 };
@@ -354,6 +367,7 @@ const OUTCOME = {prompt: "asks for the slot on its screen; or click a slot below
   disabled: "has NFC turned off", printing: "is printing: the scan was ignored", no_data: "couldn't read the tag's data",
   refused: "refused the scan", unknown: "took the scan but didn't say what it did with it"};
 function scanStatus(s) {
+  if (s.page_only) return ["Shown here only (test scans): not sent to a printer or Spoolman", true];
   if (s.incomplete) return ["The tag left the reader too soon: hold it still and read it again.", false];
   const t = s.sent;
   if (!t) return ["", undefined];
@@ -543,19 +557,21 @@ async function pollStation() {
   if (id === "local") return;
   try { const r = await stApi("status"); if (SRC !== id) return; stat = r; stErr = ""; }
   catch (e) { if (SRC !== id) return; stErr = e.message; }
-  renderSource(); renderTarget(); renderScan(); renderSlots(); renderScale();
+  renderHeader(); renderSource(); renderTarget(); renderScan(); renderSlots(); renderScale();
   stLoadSlots(false);
 }
 const stPrinter = () => stat && stat.printers ? stat.printers[stat.active] : null;
 function stTarget() {
   const sel = $("target"), ps = (stat && stat.printers) || [];
-  const opts = ps.map((p, i) => `<option value="${i}">${esc(p.name)} — ${esc(describePrinter(p))}</option>`).join("") || "<option>No printers on this Station yet</option>";
+  const opts = `<option value="page">This page only (test scans)</option>` +
+    ps.map((p, i) => `<option value="${i}">${esc(p.name)} — ${esc(describePrinter(p))}</option>`).join("");
   if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
-  sel.disabled = !ps.length;
-  if (document.activeElement !== sel && stat) sel.value = String(stat.active);
+  sel.disabled = false;
+  if (document.activeElement !== sel && stat) sel.value = stat.page_only ? "page" : String(stat.active);
   const p = stPrinter();
   const label = n => ((stSlots && stSlots.slots) || []).find(x => x.slot === n)?.label || "slot " + n;
-  $("targetHint").textContent = !stat ? "" : !p ? "Add printers on the Station's own page." :
+  $("targetHint").textContent = !stat ? "" : stat.page_only ? "Test scans: each tag shows here and goes nowhere, no printer and no Spoolman. Pick a printer to send scans again (a restart of the Station does too)." :
+    !p ? "Add printers on the Station's own page." :
     p.slot ? `This reader is fixed to ${label(p.slot)}: scans go straight into it.` :
     p.method === "ff_nfc" ? "Scans go straight to the printer, which asks for the slot on its screen." :
     "Keep this page open: after each scan, pick the slot below. This printer's screen cannot ask, and nothing is set until you do. To skip this, click a slot below to send every scan there.";
@@ -584,7 +600,7 @@ function stScan() {
     setStatus($("scanStatus"), s.status, s.status ? s.ok : undefined);
   }
   const p = stPrinter();
-  $("resend").classList.toggle("hidden", !(s && p && p.method === "ff_nfc"));
+  $("resend").classList.toggle("hidden", !(s && p && p.method === "ff_nfc") || stat.page_only);
   $("cancel").classList.toggle("hidden", !(s && s.waiting));
   $("clearScan").classList.toggle("hidden", !s);
   $("rescan").disabled = !(stat && stat.reader && stat.reader.ok);
@@ -600,7 +616,7 @@ async function stLoadSlots(force) {
 }
 function stSlotsRender() {
   const el = $("slots"), hint = $("slotsHint"), p = stPrinter(), s = stat && stat.scan;
-  if (!p) { el.innerHTML = ""; hint.textContent = ""; return; }
+  if (!p || (stat && stat.page_only)) { el.innerHTML = ""; hint.textContent = ""; return; }
   if (!stSlots) { el.innerHTML = ""; hint.textContent = "Loading slots…"; return; }
   if (!stSlots.ok) { el.innerHTML = ""; hint.textContent = "Printer: " + (stSlots.error || "not reachable"); return; }
   const w = s && s.waiting, next = p.slot, list = stSlots.slots || [];
@@ -648,7 +664,7 @@ function stScale() {
     on ? name + fam + (has ? (sc.settled ? ", settled" : ", settling...") : sc.needs_zero ? ": zero not known yet; empty the pan and wait, or press Pan is empty" : ", waiting for a weight")
     : sc.state === "connecting" ? "Connecting to " + name + "..."
     : "Looking for " + name + "; switch it on" + (sc.error ? " (" + sc.error + ")" : "");
-  $("scaleSend").disabled = !has || !sc.settled || sc.grams <= 0 || !stat.scan;
+  $("scaleSend").disabled = !has || !sc.settled || sc.grams <= 0 || !stat.scan || stat.page_only;
   $("scaleSend").title = "";
   $("scaleTare").textContent = sc.family === "AiLink" ? "Pan is empty" : "Tare";
   $("scaleTare").disabled = !sc.can_tare;

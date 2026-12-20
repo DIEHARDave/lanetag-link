@@ -20,7 +20,7 @@ import aiohttp
 
 TIMEOUT = aiohttp.ClientTimeout(total=8, connect=3)
 # POST /api/<action> on the Station: what its Scan tab's buttons send.
-ACTIONS = {"active", "assign", "fixed_slot", "resend", "cancel", "rescan", "clear", "scale"}
+ACTIONS = {"active", "page_only", "assign", "fixed_slot", "resend", "cancel", "rescan", "clear", "scale"}
 # The scale actions the Scan tab's Scale card has (no settings).
 SCALE_KEYS = {"send", "undo", "tare", "calibrate"}
 

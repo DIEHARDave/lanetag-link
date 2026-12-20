@@ -24,6 +24,7 @@ from .vendor.lanetag.tag import KIND_MIFARE_CLASSIC, KIND_TYPE4, KIND_TYPE5, Tag
 LOG = logging.getLogger("lanetag_link")
 
 HISTORY = 20
+PAGE_ONLY = "page"  # the target "This page only (test scans)"
 OUTCOME_WAIT = 15.0
 OUTCOME_POLL = 0.4
 # The plugin's object and endpoint names, newest first: lanetag_klipper from
@@ -185,6 +186,9 @@ class ScanHub:
             return entry
         if tag.kind in SENDABLE_KINDS:
             self._bodies[entry["id"]] = tag_to_json(tag, reader)
+        if self.page_only:
+            entry["page_only"] = True  # test scans: shown on the page, sent nowhere
+            return entry
         if self.spoolman is not None:
             self._task(self.find_spool(entry))
         if self.target.get("printer") and entry["id"] in self._bodies:
@@ -244,8 +248,13 @@ class ScanHub:
     def scale_summary(self) -> Optional[Dict[str, Any]]:
         return self.sync.summary()
 
+    @property
+    def page_only(self) -> bool:
+        """Target "This page only": test scans, no printer, no Spoolman, no weights."""
+        return self.target.get("printer") == PAGE_ONLY
+
     def check_scale(self) -> None:
-        if self._weighing or not self.scans or self.spoolman is None:
+        if self._weighing or not self.scans or self.spoolman is None or self.page_only:
             return
         entry = self.scans[0]
         ref = self._refs.get(entry["id"])
@@ -260,6 +269,8 @@ class ScanHub:
             raise LookupError("that scan is gone")
         if self.spoolman is None:
             raise ValueError("set up Spoolman first")
+        if self.page_only or entry.get("page_only"):
+            raise ValueError("test scans (This page only): weights are not sent; pick a printer or Spoolman only first")
         grams, why = self.sync.manual(self._refs.get(scan_id))
         if grams is None:
             raise ValueError(why)

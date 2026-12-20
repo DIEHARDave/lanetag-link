@@ -696,11 +696,12 @@ async def spoolman_set(request: web.Request) -> web.Response:
 
 
 async def target(request: web.Request) -> web.Response:
-    """{"printer": id or "", "slot": n} — where the next scans go."""
+    """{"printer": id, "" (no printer: Spoolman only) or "page" (This page
+    only: test scans), "slot": n} — where the next scans go."""
     store = request.app[STORE]
     data = await _body(request)
     pid = str(data.get("printer") or "")
-    if pid:
+    if pid and pid != "page":
         _printer_or_404(request.app, pid)
     slot = data.get("slot") or 0
     if not isinstance(slot, int) or slot < 0 or slot > 64:

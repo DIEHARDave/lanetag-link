@@ -76,7 +76,7 @@ async def test_repeated_query_keys_and_namespace_tricks(client, moonraker):
     assert r.status == 403  # body and query disagree
     r = await client.post(via + "/server/database/item", headers=auth, data=b"not json",
                           skip_auto_headers=["Content-Type"])
-    assert r.status in (400, 403)
+    assert r.status in (400, 403, 415)
     assert seen == []
 
 
@@ -260,3 +260,42 @@ async def test_links_own_page_shares_without_approval(tmp_path):
         assert d["added"][0]["pending"] is False
         v = await (await c.get("/lanetag/api/spoolman", headers={"Host": "192.168.1.206:8095"})).json()
         assert v["shared"] == ["http://192.168.1.206:7912"] and v["pending"] == []
+
+
+def test_disguised_loopback_names_are_not_lan_hosts():
+    from lanetag_link.web import lan_host
+    for bad in ("0", "2130706433", "0x7f000001", "0x7f000001.local", "localhost", "127.0.0.1", "::1", "169.254.1.1"):
+        assert not lan_host(bad), bad
+    for ok in ("192.168.1.50", "10.0.0.7", "ad5x", "ad5x.local", "printer-2", "fd00::5"):
+        assert lan_host(ok), ok
+
+
+async def test_shared_printers_are_capped(client):
+    auth = await paired_auth(client)
+    printers = [{"name": f"p{i}", "url": f"http://192.168.5.{i}:7125"} for i in range(1, 60)]
+    d = await (await client.post("/api/printers/share", headers=auth, json={"printers": printers})).json()
+    assert len(d["added"]) == 20 and len(d["refused"]) == 39
+
+
+async def test_db_writes_go_out_as_checked_json(client, moonraker):
+    server, seen = moonraker
+    await add_printer(client, server.port)
+    auth = await paired_auth(client)
+    pages = await (await client.get("/api/pages", headers=HOST)).json()
+    await client.post(f"/api/pages/paired/{pages['paired'][0]['id']}/grants", headers=HOST, json={"grants": ["files"]})
+    via = f"/api/via/127.0.0.1/{server.port}/server/database/item?namespace=helix-screen"
+    r = await client.post(via, headers={**auth, "Content-Type": "application/x-www-form-urlencoded"},
+                          data=b'{"a":"&namespace=moonraker&key=x&value=1&"}')
+    assert r.status == 415 and seen == []
+    r = await client.post(via, headers=auth, json={"key": "home_layout", "value": {"pages": []}})
+    assert r.status == 200
+    import json as _json
+    sent = _json.loads(seen[-1][3])
+    assert sent["namespace"] == "helix-screen" and sent["key"] == "home_layout"
+
+
+async def test_ssh_password_stays_with_its_ssh_port(client):
+    r = await client.post("/api/printers", headers=HOST, json={"host": "192.168.1.5", "ssh_password": "P"})
+    pid = (await r.json())["printer"]["id"]
+    await client.post("/api/printers", headers=HOST, json={"id": pid, "host": "192.168.1.5", "ssh_port": 2222})
+    assert client.server.app[STORE].secret(pid, "ssh_password") == ""

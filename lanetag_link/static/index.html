@@ -146,7 +146,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
     <div id="foundList"></div>
     <div class="actions">
       <button class="btn" id="findPrinters">Find printers</button>
-      <button class="btn" id="addPrinter">Add printer</button>
+      <button class="btn own-tab-only" id="addPrinter">Add printer</button>
       <button class="btn" id="checkAll">Check access</button>
     </div>
     <div class="msg hidden" id="printersMsg"></div>
@@ -160,7 +160,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
       <div><label for="stHost">Address</label><input id="stHost" placeholder="e.g. 192.168.1.156 or lanetag-a1b2.local"></div>
       <div><label for="stPass">Page password (if it has one)</label><input id="stPass" type="password" autocomplete="off"></div>
     </div>
-    <div class="actions"><button class="btn primary" id="stSave">Add Station</button><button class="btn hidden" id="stCancelEdit">Cancel</button></div>
+    <div class="actions"><button class="btn primary own-tab-only" id="stSave">Add Station</button><button class="btn hidden" id="stCancelEdit">Cancel</button></div>
     <div class="msg hidden" id="stMsg"></div>
     <div class="hint">A LaneTag Station Wi-Fi on the network shows on the Scan tab here (pick it under Reader): its scans, slots and scale, with all its printer methods. The Station keeps its own printers and settings; change those on its own page.</div>
   </div>
@@ -170,7 +170,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
       <div style="grid-column:1/-1"><label for="spoolmanUrl">Spoolman server</label><input id="spoolmanUrl" list="spoolmanList" placeholder="e.g. 192.168.1.20:7912"><datalist id="spoolmanList"></datalist></div>
     </div>
     <div class="hint" id="spoolmanFound"></div>
-    <div class="actions"><button class="btn" id="findSpoolman">Find Spoolman</button><button class="btn primary" id="saveSpoolman">Save</button></div>
+    <div class="actions"><button class="btn" id="findSpoolman">Find Spoolman</button><button class="btn primary own-tab-only" id="saveSpoolman">Save</button></div>
     <div class="msg hidden" id="spoolmanMsg"></div>
     <div class="hint">Link looks each scan's spool up here (by the spool ID on the tag, or by the tag's UID linked to a spool) and sends the weight on the scale to it. <b>Find Spoolman</b> asks each printer which Spoolman it uses.</div>
   </div>

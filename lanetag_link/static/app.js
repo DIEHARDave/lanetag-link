@@ -416,7 +416,7 @@ let stEditing = null;
 function renderStations() {
   $("stationList").innerHTML = STATIONS.length ? STATIONS.map(x =>
     `<div class="found"><div><b>${esc(x.name)}</b><span class="muted">${esc(x.host)}${x.password_set ? " · page password saved" : ""} · <a href="http://${esc(x.host)}/" target="_blank" rel="noopener">its own page</a></span></div>
-      <button class="btn" data-st-edit="${esc(x.id)}">Edit</button><button class="btn danger" data-st-rm="${esc(x.id)}">Remove</button></div>`).join("")
+      <button class="btn own-tab-only" data-st-edit="${esc(x.id)}">Edit</button><button class="btn danger own-tab-only" data-st-rm="${esc(x.id)}">Remove</button></div>`).join("")
     : `<div class="hint">No Stations yet.</div>`;
   document.querySelectorAll("[data-st-edit]").forEach(b => b.onclick = () => {
     stEditing = STATIONS.find(x => x.id === b.dataset.stEdit);
@@ -487,7 +487,7 @@ function renderPrinters() {
     return `<div class="printer"><b>${esc(p.name)}</b> <span class="muted">${esc(describePrinter(p))} · ${esc(p.host + port)}</span>
       <div class="chips">${accessChips(p)}</div>
       <div class="actions">${p.kind === "moonraker" ? `<button class="btn" data-check="${i}">Check</button><button class="btn${needs ? " primary" : ""}" data-fix="${i}">Fix access</button>` : ""}
-        <button class="btn" data-edit="${i}">Edit</button><button class="btn danger" data-remove="${i}">Remove</button></div></div>`;
+        <button class="btn" data-edit="${i}">Edit</button><button class="btn danger own-tab-only" data-remove="${i}">Remove</button></div></div>`;
   }).join("") : `<div class="hint">No printers yet: find them, or add one by its address.</div>`;
   document.querySelectorAll("[data-check]").forEach(b => b.onclick = () => checkOne(printers[+b.dataset.check].id));
   document.querySelectorAll("[data-fix]").forEach(b => b.onclick = () => openFix(printers[+b.dataset.fix]));
@@ -505,10 +505,18 @@ function renderShared() {
   const ps = printers.filter(p => p.pending), sms = (sm && sm.pending) || [];
   const rows = ps.map(p => `<li><b>${esc(p.name)}</b> ${esc(p.host)}${p.shared_by ? " · from " + esc(p.shared_by) : ""}</li>`)
     .concat(sms.map(u => `<li>Spoolman <b>${esc(u)}</b></li>`));
-  $("sharedBanners").innerHTML = rows.length ? `<div class="banner own-tab-only">A web page shared these with LaneTag Link. Link uses them for web pages only once you approve them:<ul>${rows.join("")}</ul>
-    <div class="actions"><button class="btn primary" id="approveShared">Approve all</button><button class="btn" id="ignoreShared">Ignore all</button></div></div>` : "";
-  if (!rows.length) return;
-  $("approveShared").onclick = () => answerShared(true);
+  // One by one: a bad entry can't hide among real ones behind one button.
+  const one = ps.map(p => `<li><b>${esc(p.name)}</b> <code>${esc(p.host)}:${esc(p.moonraker_port)}</code>${p.shared_by ? " · from " + esc(p.shared_by) : ""}
+      <button class="btn" data-ok-printer="${esc(p.id)}">Approve</button></li>`)
+    .concat(sms.map((u, i) => `<li>Spoolman <code>${esc(u)}</code> <button class="btn" data-ok-sm="${i}">Approve</button></li>`));
+  $("sharedBanners").innerHTML = one.length ? `<div class="banner own-tab-only">A web page shared these with LaneTag Link. Link uses them for web pages only once you approve each one; approve only addresses you know:<ul>${one.join("")}</ul>
+    <div class="actions"><button class="btn" id="ignoreShared">Ignore all</button></div></div>` : "";
+  if (!one.length) return;
+  document.querySelectorAll("[data-ok-printer]").forEach(b => b.onclick = () => approvePrinter(printers.find(p => p.id === b.dataset.okPrinter)));
+  document.querySelectorAll("[data-ok-sm]").forEach(b => b.onclick = async () => {
+    try { await api("api/spoolman/pending", {url: sms[+b.dataset.okSm], approve: true}); } catch (e) {}
+    await loadSpoolman(); await loadPrinters();
+  });
   $("ignoreShared").onclick = () => answerShared(false);
 }
 async function answerShared(yes) {
@@ -547,8 +555,8 @@ function renderFound(d) {
   const have = new Set(printers.map(p => p.host + "|" + p.kind));
   $("foundList").innerHTML = (head ? `<div class="hint">${head}</div>` : "") + found.map((f, i) => {
     const what = `${esc(MODELS[f.model] || f.kind)}${f.supported && METHODS[f.method] ? ", " + esc(METHODS[f.method]) : ""} · ${esc(f.host)}`;
-    const btn = f.kind === "spoolman" ? `<button class="btn" data-sm="${i}">Use for Spoolman</button>` :
-      have.has(f.host + "|" + f.kind) ? '<span class="muted">added</span>' : `<button class="btn" data-add="${i}">Add</button>`;
+    const btn = f.kind === "spoolman" ? `<button class="btn own-tab-only" data-sm="${i}">Use for Spoolman</button>` :
+      have.has(f.host + "|" + f.kind) ? '<span class="muted">added</span>' : `<button class="btn own-tab-only" data-add="${i}">Add</button>`;
     return `<div class="found"><div><b>${esc(f.name)}</b><span class="muted">${what}</span>${f.note ? `<div class="hint">${esc(f.note)}</div>` : ""}</div>${btn}</div>`;
   }).join("");
   document.querySelectorAll("[data-add]").forEach(b => b.onclick = async () => {

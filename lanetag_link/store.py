@@ -176,6 +176,8 @@ class Store:
             for key in SECRET_FIELDS:
                 if not raw.get(key):
                     self.secrets.get(p["id"], {}).pop(key, None)
+        elif old is not None and int(old.get("ssh_port") or 22) != int(p.get("ssh_port") or 22) and not raw.get("ssh_password"):
+            self.secrets.get(p["id"], {}).pop("ssh_password", None)  # nor to another SSH port
         if old is None:
             self.printers.append(p)
         else:

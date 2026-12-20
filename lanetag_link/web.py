@@ -493,16 +493,22 @@ async def _proxy_to(request: web.Request, p: Dict[str, Any], path: str) -> web.S
             headers["Content-Type"] = request.headers["Content-Type"]
         if path == "server/database/item":
             # A small JSON body: only the tools' own namespaces.
-            raw = await request.read()
+            if request.content_type != "application/json":
+                return _err(415, "send the database item as JSON")
             try:
-                body_ns = json.loads(raw or b"{}").get("namespace")
-            except (ValueError, AttributeError):
-                return _err(400, "send the database item as JSON")
+                item = json.loads(await request.read() or b"{}")
+                assert isinstance(item, dict)
+            except (ValueError, AssertionError):
+                return _err(400, "send the database item as a JSON object")
             # The body's and the query's namespace (Moonraker reads both) must agree.
-            names = {n for n in (body_ns, query.get("namespace")) if n}
-            if len(names) != 1 or names.pop() not in WRITE_NAMESPACES:
+            names = {n for n in (item.get("namespace"), query.get("namespace")) if n}
+            ns = names.pop() if len(names) == 1 else None
+            if ns not in WRITE_NAMESPACES:
                 return _err(403, "Link doesn't pass writes to that database namespace on")
-            kw["data"] = raw
+            # Link's own copy goes out: JSON, with the checked namespace.
+            item["namespace"] = ns
+            headers["Content-Type"] = "application/json"
+            kw["data"] = json.dumps(item).encode()
         else:
             kw["data"] = request.content  # streamed: uploads are not limited to client_max_size
     try:
@@ -613,6 +619,9 @@ async def share_printers(request: web.Request) -> web.Response:
         if page is not None and not lan_host(host):
             refused.append(host)
             continue
+        if page is not None and sum(1 for x in store.printers if x.get("pending")) >= MAX_PENDING:
+            refused.append(host)  # approve or ignore the waiting ones first
+            continue
         # From another web page: waits for approval on Link's page before Link
         # talks to it for a page.
         p = store.upsert_printer({"name": str(item.get("name") or host)[:60], "host": host,
@@ -644,6 +653,9 @@ async def share_printers(request: web.Request) -> web.Response:
                               "note": "shared printers and Spoolman wait for approval on LaneTag Link's page"})
 
 
+MAX_PENDING = 20  # shared printers waiting for approval, at most
+
+
 def lan_host(host: str) -> bool:
     """A printer or Spoolman a web page may share: a private LAN address (not
     loopback or link-local), or a .local / single-label host name."""
@@ -651,7 +663,10 @@ def lan_host(host: str) -> bool:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return bool(re.fullmatch(r"[a-z0-9-]+(\.local)?", host)) and host != "localhost"
+        # A name with a letter in it: all-digit or 0x... names are addresses in
+        # disguise (2130706433 and 0x7f000001 are 127.0.0.1).
+        return (bool(re.fullmatch(r"[a-z0-9-]+(\.local)?", host)) and host != "localhost"
+                and bool(re.search(r"[a-z]", host.split(".")[0])) and not re.fullmatch(r"0x[0-9a-f]+(\.local)?", host))
     return ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified)
 
 

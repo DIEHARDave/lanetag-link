@@ -309,8 +309,7 @@ class Discovery:
             self._add(f)
             return
         c = classify_moonraker(objects, list((info or {}).get("components", [])))
-        name = await mr.db_item("mainsail", "general.printername") or \
-            await mr.db_item("fluidd", "uiSettings.general.instanceName") or ""
+        name, _ = await mr.ui_name()
         if not name:
             try:
                 pinfo = await mr.result("GET", "/printer/info")

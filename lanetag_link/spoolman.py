@@ -115,7 +115,7 @@ async def candidates(session: aiohttp.ClientSession, printers: List[Dict[str, An
             return
         server = (((cfg or {}).get("config") or {}).get("spoolman") or {}).get("server")
         if server:
-            add(server, p.get("name") or p["host"])
+            add(server, p.get("ui_name") or p.get("name") or p["host"])
 
     await asyncio.gather(*(from_printer(p) for p in printers if p.get("kind") == "moonraker"))
     for f in found:

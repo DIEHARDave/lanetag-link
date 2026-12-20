@@ -27,7 +27,9 @@ DEFAULT_ORIGINS = ["https://projects.die-hard.net"]
 
 PRINTER_FIELDS = {
     "id": str,
-    "name": str,
+    "name": str,  # the name typed in (or found when added): used when the UI has none
+    "ui_name": str,  # the name set in Fluidd, else Mainsail, as last seen ("" = none)
+    "ui_name_from": str,  # "fluidd" or "mainsail"
     "host": str,
     "kind": str,  # moonraker | flashforge | bambu | creality | anycubic | spoolman
     "model": str,
@@ -42,6 +44,10 @@ PRINTER_FIELDS = {
     "restart_cmd": str,  # SSH command that restarts Moonraker ("" = try the usual ones)
 }
 SECRET_FIELDS = ("ssh_password", "api_key")
+
+
+def display_name(p: Dict[str, Any]) -> str:
+    return p.get("ui_name") or p.get("name") or p.get("host", "")
 
 
 def settings_dir() -> Path:
@@ -144,7 +150,11 @@ class Store:
         return self.secrets.get(pid, {}).get(key, "")
 
     def public_printer(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        """name: Fluidd's, else Mainsail's, else the typed one (manual_name),
+        the order PrintWarden and Pegboard use."""
         out = dict(p)
+        out["manual_name"] = p.get("name", "")
+        out["name"] = display_name(p)
         for key in SECRET_FIELDS:
             out[key + "_set"] = bool(self.secret(p["id"], key))
         return out
@@ -173,6 +183,15 @@ class Store:
             self.secrets.pop(p["id"], None)
         self.save()
         return p
+
+    def set_ui_name(self, pid: str, name: str, source: str) -> bool:
+        """Keep the name Fluidd or Mainsail has now. True when it changed."""
+        p = self.printer(pid)
+        if (p.get("ui_name", ""), p.get("ui_name_from", "")) == (name, source):
+            return False
+        p["ui_name"], p["ui_name_from"] = name, source
+        self.save()
+        return True
 
     def remove_printer(self, pid: str) -> None:
         self.config["printers"] = [p for p in self.printers if p["id"] != pid]

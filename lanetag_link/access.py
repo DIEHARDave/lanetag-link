@@ -43,6 +43,7 @@ async def check(session: aiohttp.ClientSession, store: Store, printer: Dict[str,
     api_key = store.secret(printer["id"], "api_key")
     mr = Moonraker(session, host, port, api_key)
     out: Dict[str, Any] = {"host": host, "reachable": False, "trusted": False, "api_key_ok": None,
+                           "ui_name": "", "ui_name_from": "",
                            "can_manage": False, "origins": {}, "state": "", "error": "", "link_ip": ""}
     try:
         out["link_ip"] = local_ip_toward(host, port)
@@ -73,6 +74,7 @@ async def check(session: aiohttp.ClientSession, store: Store, printer: Dict[str,
             out["state"] = await mr.print_state()
         except MoonrakerError:
             pass
+        out["ui_name"], out["ui_name_from"] = await mr.ui_name()
     need: Dict[str, List[str]] = {}
     if not out["can_manage"]:
         need["trusted_clients"] = [out["link_ip"]]

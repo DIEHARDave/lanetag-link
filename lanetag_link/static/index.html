@@ -132,7 +132,7 @@
   <form method="dialog" id="editForm">
     <h2 id="editTitle">Printer</h2>
     <div class="grid2" style="margin-top:10px">
-      <label><span>Name</span><input name="name"></label>
+      <label><span id="nameHint">Name</span><input name="name"></label>
       <label><span>Address (IP or host name)</span><input name="host" required></label>
       <label><span>Moonraker port</span><input name="moonraker_port" type="number" min="1" max="65535"></label>
       <label><span>Moonraker API key (only if Moonraker asks for one)</span><input name="api_key" type="password" autocomplete="off"></label>
@@ -225,7 +225,15 @@ function renderPrinters() {
 async function loadPrinters() { state.printers = (await api("/api/printers")).printers; renderPrinters(); if (typeof renderTarget === "function" && reader.ports) renderTarget(); }
 async function checkOne(id) {
   state.access[id] = { loading: true }; renderPrinters();
-  try { state.access[id] = await api(`/api/printers/${id}/access`); }
+  try {
+    const a = await api(`/api/printers/${id}/access`); state.access[id] = a;
+    // The check also refreshes the name from Fluidd / Mainsail.
+    const i = state.printers.findIndex(p => p.id === id);
+    if (a.printer && i >= 0 && a.printer.name !== state.printers[i].name) {
+      state.printers[i] = a.printer;
+      if (typeof renderTarget === "function" && reader.ports) renderTarget();
+    }
+  }
   catch (e) { state.access[id] = { failed: e.message }; }
   renderPrinters();
 }
@@ -243,7 +251,11 @@ function openEdit(p) {
   const f = $("#editForm");
   $("#editTitle").textContent = p && p.id ? "Edit " + p.name : "Add a printer";
   for (const n of ["name","host","moonraker_port","ssh_user","ssh_port","ssh_key_file","moonraker_conf","conf_target","restart_cmd"])
-    f.elements[n].value = editing[n] ?? (n === "moonraker_port" ? 7125 : "");
+    f.elements[n].value = (n === "name" ? editing.manual_name : editing[n]) ?? (n === "moonraker_port" ? 7125 : "");
+  const ui = { fluidd: "Fluidd", mainsail: "Mainsail" }[editing.ui_name_from];
+  $("#nameHint").textContent = editing.ui_name
+    ? `Name: shown as “${editing.ui_name}”, set in ${ui}. This one is used only when Fluidd and Mainsail have none.`
+    : "Name (a name set in Fluidd, else Mainsail, takes its place)";
   for (const n of ["api_key", "ssh_password"]) { f.elements[n].value = ""; f.elements[n].placeholder = editing[n + "_set"] ? "(saved; type to replace)" : ""; }
   const hk = $("#hostKey"); hk.replaceChildren();
   if (editing.ssh_host_key) hk.append("SSH host key: " + editing.ssh_host_key + " ", el("button", { type: "button", onclick: async () => {

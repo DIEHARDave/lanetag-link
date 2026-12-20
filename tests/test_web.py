@@ -115,3 +115,34 @@ async def test_events_stream_sends_scans(client):
     assert (await r.content.readline()) == b"event: scan\n"
     assert b'"material":"PETG"' in await r.content.readline()
     r.close()
+
+
+def test_name_order_fluidd_mainsail_then_typed(tmp_path):
+    store = Store(tmp_path)
+    p = store.upsert_printer({"host": "10.0.0.5", "name": "Shop AD5X"})
+    assert store.public_printer(p)["name"] == "Shop AD5X"
+    assert store.set_ui_name(p["id"], "AD5X-1", "fluidd")
+    pub = store.public_printer(store.printer(p["id"]))
+    assert pub["name"] == "AD5X-1" and pub["manual_name"] == "Shop AD5X"
+    assert not store.set_ui_name(p["id"], "AD5X-1", "fluidd")
+    # Editing keeps the UI name; clearing it in the UI brings the typed one back.
+    store.upsert_printer({"id": p["id"], "host": "10.0.0.5", "name": "Garage"})
+    assert store.public_printer(store.printer(p["id"]))["name"] == "AD5X-1"
+    store.set_ui_name(p["id"], "", "")
+    assert store.public_printer(store.printer(p["id"]))["name"] == "Garage"
+
+
+async def test_ui_name_prefers_fluidd(monkeypatch):
+    from lanetag_link.moonraker import Moonraker
+    values = {"fluidd": "  ", "mainsail": "Mainsail Name"}
+
+    async def db_item(self, ns, key):
+        return values[ns]
+
+    monkeypatch.setattr(Moonraker, "db_item", db_item)
+    mr = Moonraker(None, "h")
+    assert await mr.ui_name() == ("Mainsail Name", "mainsail")
+    values["fluidd"] = "Fluidd Name"
+    assert await mr.ui_name() == ("Fluidd Name", "fluidd")
+    values.update(fluidd=None, mainsail=None)
+    assert await mr.ui_name() == ("", "")

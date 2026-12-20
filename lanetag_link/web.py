@@ -125,7 +125,14 @@ async def forget_host_key(request: web.Request) -> web.Response:
 
 async def check_access(request: web.Request) -> web.Response:
     p = _printer(request)
-    return web.json_response(await access.check(request.app[SESSION], request.app[STORE], p))
+    store = request.app[STORE]
+    out = await access.check(request.app[SESSION], store, p)
+    # Only a Moonraker that let Link in says what the UI name is now; an
+    # empty one there means the owner cleared it in Fluidd and Mainsail.
+    if out.get("can_manage"):
+        store.set_ui_name(p["id"], out["ui_name"], out["ui_name_from"])
+    out["printer"] = store.public_printer(store.printer(p["id"]))
+    return web.json_response(out)
 
 
 async def plan_access(request: web.Request) -> web.Response:

@@ -88,6 +88,17 @@ class Moonraker:
             return None
         return (res or {}).get("value")
 
+    async def ui_name(self) -> Tuple[str, str]:
+        """(name, "fluidd" or "mainsail") the owner gave the printer in its web
+        UI, or ("", ""). Fluidd's instanceName first, then Mainsail's
+        printername: the order PrintWarden's monitor and Pegboard use."""
+        for namespace, key in (("fluidd", "uiSettings.general.instanceName"),
+                               ("mainsail", "general.printername")):
+            value = await self.db_item(namespace, key)
+            if isinstance(value, str) and value.strip():
+                return value.strip(), namespace
+        return "", ""
+
     async def server_config(self) -> Dict[str, Any]:
         """/server/config: parsed and raw ("orig") settings, and the files in reading order."""
         return await self.result("GET", "/server/config") or {}

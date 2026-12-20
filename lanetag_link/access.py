@@ -46,7 +46,9 @@ async def check(session: aiohttp.ClientSession, store: Store, printer: Dict[str,
                            "ui_name": "", "ui_name_from": "",
                            "can_manage": False, "origins": {}, "state": "", "error": "", "link_ip": ""}
     try:
-        out["link_ip"] = local_ip_toward(host, port)
+        # In a container the address found here is the container's own; the
+        # printer sees the host's, which the user sets (Settings > link_ip).
+        out["link_ip"] = store.config.get("link_ip") or local_ip_toward(host, port)
     except OSError as e:
         out["error"] = f"no route to {host}: {e}"
         return out

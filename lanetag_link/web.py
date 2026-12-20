@@ -27,6 +27,7 @@ DISCOVERY = web.AppKey("discovery", Discovery)
 READER = web.AppKey("reader", readers.ReaderService)
 SCALE = web.AppKey("scale", readers.ReaderService)
 PAIRING = web.AppKey("pairing", Pairing)
+EMBEDDED = web.AppKey("embedded", bool)
 
 # The proxy: Moonraker reads a paired page (Pegboard) may make through Link,
 # for printers on Link's list only. GET only; nothing that changes a printer.
@@ -102,7 +103,8 @@ async def status(request: web.Request) -> web.Response:
                                   "page": request[PAGE]["name"]})
     return web.json_response({"product": "LaneTag Link", "version": __version__, "settings_folder": str(store.folder),
                               "port": store.config["port"], "origins": store.config["origins"],
-                              "subnets": store.config["subnets"], "pages": store.config["pages"]})
+                              "subnets": store.config["subnets"], "pages": store.config["pages"],
+                              "link_ip": store.config.get("link_ip", ""), "embedded": request.app.get(EMBEDDED, False)})
 
 
 async def settings(request: web.Request) -> web.Response:
@@ -113,6 +115,11 @@ async def settings(request: web.Request) -> web.Response:
             store.config["origins"] = [_clean_origin(o) for o in data["origins"] if str(o).strip()]
         if "pages" in data:
             store.config["pages"] = [_clean_origin(o) for o in data["pages"] if str(o).strip()]
+        if "link_ip" in data:
+            ip = str(data["link_ip"] or "").strip()
+            if ip:
+                ipaddress.ip_address(ip)  # ValueError: not an address
+            store.config["link_ip"] = ip
         if "subnets" in data:
             nets = []
             for s in data["subnets"]:
@@ -631,10 +638,13 @@ async def printer_cancel(request: web.Request) -> web.Response:
 
 # --- app ---------------------------------------------------------------------
 
-def make_app(store: Store, port: int, open_reader: bool = True) -> web.Application:
-    app = web.Application(middlewares=[make_middleware(port, lambda: app.get(PAIRING))],
+def make_app(store: Store, port: int, open_reader: bool = True, embedded: bool = False) -> web.Application:
+    """Link's app. embedded=True: a sub-application of another aiohttp server
+    (PrintWarden mounts it at /lanetag/); see security.make_middleware."""
+    app = web.Application(middlewares=[make_middleware(port, lambda: app.get(PAIRING), embedded=embedded)],
                           client_max_size=1024 * 1024)
     app[STORE] = store
+    app[EMBEDDED] = embedded
     app.on_response_prepare.append(add_cors)
 
     async def on_startup(app: web.Application) -> None:

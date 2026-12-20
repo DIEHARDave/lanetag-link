@@ -86,6 +86,15 @@ which version). Change it in lanetag-klipper and sync; only
 `vendor/lanetag/transport/` (pyserial in place of termios and usbfs) is
 Link's own.
 
+## Inside PrintWarden
+
+PrintWarden mounts Link at `/lanetag/` when its image is built with it (see
+PrintWarden's README, "LaneTag Link"). Its Pegboard then shows a LaneTag tab
+with no pairing (same server) and shares its printer list with Link. In a
+container, set **This computer's address on the printers' network** and
+**More networks to search** under Settings: Docker gives Link an address of
+its own. `make_app(..., embedded=True)` is that mode.
+
 ## Printer access ("Fix access")
 
 Two settings in each printer's Moonraker decide who can talk to it:

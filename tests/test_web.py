@@ -146,3 +146,10 @@ async def test_ui_name_prefers_fluidd(monkeypatch):
     assert await mr.ui_name() == ("Fluidd Name", "fluidd")
     values.update(fluidd=None, mainsail=None)
     assert await mr.ui_name() == ("", "")
+
+
+async def test_link_ip_setting(client):
+    r = await client.post("/api/settings", headers=HOST, json={"link_ip": "not an ip"})
+    assert r.status == 400
+    r = await client.post("/api/settings", headers=HOST, json={"link_ip": "192.168.1.206"})
+    assert r.status == 200 and (await r.json())["link_ip"] == "192.168.1.206"

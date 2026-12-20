@@ -69,7 +69,11 @@ def _token(request: web.Request) -> str:
     return ""
 
 
-def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_hosts: Iterable[str] = ()):
+def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_hosts: Iterable[str] = (),
+                    embedded: bool = False):
+    """embedded: Link runs inside another server (PrintWarden, under /lanetag/),
+    reached by that server's own address: any Host, and Link's own page is
+    whatever page that server serves (same origin as the request)."""
     hosts = allowed_hosts(port, extra_hosts)
     own = {f"http://{h}" for h in hosts}
 
@@ -79,10 +83,11 @@ def make_middleware(port: int, pairing: Callable[[], Optional[Pairing]], extra_h
     @web.middleware
     async def guard(request: web.Request, handler):
         host = (request.headers.get("Host") or "").lower()
-        if host not in hosts:
+        if not embedded and host not in hosts:
             return web.Response(status=421, text="LaneTag Link: unknown host name\n")
         origin = request.headers.get("Origin")
-        other = origin is not None and origin.lower() not in own
+        mine = own | {f"{request.scheme}://{host}"} if embedded else own
+        other = origin is not None and origin.lower() not in mine
         if other:
             pg = pairing()
             if pg is None or not pg.allowed(origin):

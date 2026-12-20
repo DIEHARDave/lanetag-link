@@ -192,7 +192,9 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
     <div class="grid">
       <div><label for="origins">Web pages that call printers from the browser (one per line)</label><textarea id="origins" rows="3"></textarea></div>
       <div><label for="subnets">More networks to search (one per line, e.g. 10.0.2.0/24)</label><textarea id="subnets" rows="3"></textarea></div>
+      <div><label for="linkIp">This computer's address on the printers' network (empty: find it)</label><input id="linkIp" placeholder="e.g. 192.168.1.206"></div>
     </div>
+    <div class="hint" id="embeddedHint" hidden>LaneTag Link runs inside PrintWarden's container here. Docker gives it an address of its own, so enter the server's own address above, the one printers see, for <b>Fix access</b>; and add your printers' network above for <b>Find printers</b>.</div>
     <div class="hint">Fix access adds the web pages to each printer's <code>cors_domains</code>.</div>
     <div class="actions"><button class="btn primary" id="saveSettings">Save</button></div>
     <div class="msg hidden" id="settingsMsg"></div>
@@ -314,7 +316,7 @@ function renderTarget() {
     "This printer has no LaneTag for Klipper: Link can send scans only to printers that have it, for now.";
 }
 $("target").onchange = async () => {
-  try { rd.target = (await api("/api/target", {printer: $("target").value, slot: 0})).target; } catch (e) { setStatus($("scanStatus"), e.message, false); }
+  try { rd.target = (await api("api/target", {printer: $("target").value, slot: 0})).target; } catch (e) { setStatus($("scanStatus"), e.message, false); }
   renderTarget(); loadSlots(true);
 };
 
@@ -401,13 +403,13 @@ async function loadSlots(force) {
   if (!force && key === slotsKey) return;
   slotsKey = key;
   if (!p) { renderSlots(); return; }
-  try { const r = (await api(`/api/printers/${p.id}/slots`)).result; slots[p.id] = {ok: true, slots: r.slots || []}; }
+  try { const r = (await api(`api/printers/${p.id}/slots`)).result; slots[p.id] = {ok: true, slots: r.slots || []}; }
   catch (e) { slots[p.id] = {ok: false, error: e.message}; }
   renderSlots(); renderTarget();
 }
 async function setFixed(slot) {
   busy = true; renderSlots();
-  try { rd.target = (await api("/api/target", {printer: rd.target.printer, slot})).target; } catch (e) { setStatus($("scanStatus"), e.message, false); }
+  try { rd.target = (await api("api/target", {printer: rd.target.printer, slot})).target; } catch (e) { setStatus($("scanStatus"), e.message, false); }
   busy = false; renderSlots(); renderTarget();
 }
 async function assign(slot) {
@@ -415,19 +417,19 @@ async function assign(slot) {
   busy = true; renderSlots();
   setStatus($("scanStatus"), "Sending…");
   try {
-    const r = (await api(`/api/printers/${s.sent.printer}/assign`, {slot})).result;
+    const r = (await api(`api/printers/${s.sent.printer}/assign`, {slot})).result;
     Object.assign(s.sent, {outcome: "assigned", message: r.message || ""});
   } catch (e) { s.sent.message = e.message; s.sent.outcome = "error"; }
   busy = false; renderScan(); loadSlots(true);
 }
 $("cancel").onclick = async () => {
   const s = current();
-  try { await api(`/api/printers/${s.sent.printer}/cancel`, {}); Object.assign(s.sent, {outcome: "refused", message: "cancelled"}); }
+  try { await api(`api/printers/${s.sent.printer}/cancel`, {}); Object.assign(s.sent, {outcome: "refused", message: "cancelled"}); }
   catch (e) { setStatus($("scanStatus"), e.message, false); return; }
   renderScan(); renderSlots();
 };
-$("resend").onclick = async () => { try { await api(`/api/scans/${current().id}/resend`, {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
-$("rescan").onclick = async () => { try { await api("/api/rescan", {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
+$("resend").onclick = async () => { try { await api(`api/scans/${current().id}/resend`, {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
+$("rescan").onclick = async () => { try { await api("api/rescan", {}); } catch (e) { setStatus($("scanStatus"), e.message, false); } };
 $("clearScan").onclick = () => { cleared = scans[0] ? scans[0].id : 0; renderScan(); renderSlots(); renderScale(); };
 
 // The scale: the scale-only Bridge when one is open, else the reader's own.
@@ -457,17 +459,17 @@ function renderScale() {
   $("scaleUndo").classList.toggle("hidden", !(s && s.weight && s.weight.can_undo));
 }
 async function scaleAction(body) {
-  try { await api("/api/scale", body); setStatus($("scaleMsg"), ""); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
+  try { await api("api/scale", body); setStatus($("scaleMsg"), ""); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 }
 $("scaleTare").onclick = () => scaleAction({tare: true});
 $("scaleCalibrate").onclick = () => scaleAction({calibrate: +$("scaleKnown").value});
 $("scaleUndo").onclick = async () => {
   const s = current();
   if (!confirm(`Undo the weight sent for ${s.spool ? s.spool.title : "this spool"}? Spoolman gets back the amount it had before this scan.`)) return;
-  try { await api(`/api/scans/${s.id}/undo_weight`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
+  try { await api(`api/scans/${s.id}/undo_weight`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 };
 $("scaleSend").onclick = async () => {
-  try { await api(`/api/scans/${current().id}/weigh`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
+  try { await api(`api/scans/${current().id}/weigh`, {}); } catch (e) { setStatus($("scaleMsg"), e.message, false); }
 };
 
 // --- printers tab -------------------------------------------------------------
@@ -501,11 +503,11 @@ function renderPrinters() {
   document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openEdit(printers[+b.dataset.edit]));
   document.querySelectorAll("[data-remove]").forEach(b => b.onclick = () => removePrinter(printers[+b.dataset.remove]));
 }
-async function loadPrinters() { printers = (await api("/api/printers")).printers; renderPrinters(); renderTarget(); }
+async function loadPrinters() { printers = (await api("api/printers")).printers; renderPrinters(); renderTarget(); }
 async function checkOne(id) {
   access[id] = {loading: true}; renderPrinters();
   try {
-    const a = await api(`/api/printers/${id}/access`); access[id] = a;
+    const a = await api(`api/printers/${id}/access`); access[id] = a;
     // The check also refreshes the name from Fluidd / Mainsail.
     const i = printers.findIndex(p => p.id === id);
     if (a.printer && i >= 0) { printers[i] = a.printer; renderTarget(); }
@@ -515,7 +517,7 @@ async function checkOne(id) {
 $("checkAll").onclick = () => printers.filter(p => p.kind === "moonraker").forEach(p => checkOne(p.id));
 async function removePrinter(p) {
   if (!confirm(`Remove ${p.name} from Link? (Nothing on the printer changes.)`)) return;
-  await api(`/api/printers/${p.id}/delete`, {}); delete access[p.id]; loadPrinters();
+  await api(`api/printers/${p.id}/delete`, {}); delete access[p.id]; loadPrinters();
 }
 
 let found = [];
@@ -534,7 +536,7 @@ function renderFound(d) {
   }).join("");
   document.querySelectorAll("[data-add]").forEach(b => b.onclick = async () => {
     const f = found[+b.dataset.add];
-    const r = await api("/api/printers", {name: f.name, host: f.host, kind: f.kind, model: f.model, method: f.method});
+    const r = await api("api/printers", {name: f.name, host: f.host, kind: f.kind, model: f.model, method: f.method});
     await loadPrinters(); renderFound(d);
     setStatus($("printersMsg"), `${f.name} added`, true);
     if (f.kind === "moonraker") checkOne(r.printer.id);
@@ -543,19 +545,19 @@ function renderFound(d) {
 }
 let polling = null;
 async function pollFind() {
-  const d = await api("/api/discover"); renderFound(d);
+  const d = await api("api/discover"); renderFound(d);
   $("findPrinters").disabled = !!d.running;
   if (d.running) polling = setTimeout(pollFind, 800);
 }
 $("findPrinters").onclick = async () => {
-  try { renderFound(await api("/api/discover", {})); clearTimeout(polling); pollFind(); } catch (e) { setStatus($("printersMsg"), e.message, false); }
+  try { renderFound(await api("api/discover", {})); clearTimeout(polling); pollFind(); } catch (e) { setStatus($("printersMsg"), e.message, false); }
 };
 
 // Spoolman
 async function findSpoolman(quiet) {
   if (!quiet) $("spoolmanFound").textContent = "Asking the printers which Spoolman they use…";
   try {
-    const r = await api("/api/spoolman/candidates");
+    const r = await api("api/spoolman/candidates");
     $("spoolmanList").innerHTML = r.candidates.map(c => `<option value="${esc(c.url)}">${esc(c.sources.join(", "))}</option>`).join("");
     if (!r.candidates.length) { $("spoolmanFound").textContent = quiet ? "" : "None of the printers has a Spoolman set up, and Find printers found none: enter its address."; return; }
     $("spoolmanFound").textContent = r.candidates.map(c => `${c.url.replace(/^http:\/\//, "")} (used by ${c.sources.join(", ")})`).join("; ");
@@ -565,7 +567,7 @@ async function findSpoolman(quiet) {
 async function saveSpoolman() {
   setStatus($("spoolmanMsg"), "Checking…");
   try {
-    const v = await api("/api/spoolman", {url: $("spoolmanUrl").value});
+    const v = await api("api/spoolman", {url: $("spoolmanUrl").value});
     sm = v; renderHeader();
     setStatus($("spoolmanMsg"), v.url ? `Spoolman ${v.version} at ${v.url}` : "No Spoolman: tags are only decoded, nothing is weighed.", true);
   } catch (e) { setStatus($("spoolmanMsg"), e.message, false); }
@@ -573,7 +575,7 @@ async function saveSpoolman() {
 $("findSpoolman").onclick = () => findSpoolman(false);
 $("saveSpoolman").onclick = saveSpoolman;
 async function loadSpoolman() {
-  sm = await api("/api/spoolman");
+  sm = await api("api/spoolman");
   $("spoolmanUrl").value = sm.url;
   $("scaleAuto").value = sm.scale.auto_send ? "1" : "0"; $("scaleWindow").value = sm.scale.window; $("scaleMin").value = sm.scale.min_weight;
   renderHeader();
@@ -595,7 +597,7 @@ function openEdit(p) {
   const hk = $("hostKey"); hk.innerHTML = "";
   if (editing.ssh_host_key) {
     hk.innerHTML = `SSH host key: ${esc(editing.ssh_host_key)} <button type="button" class="btn" id="forgetKey">Forget it</button>`;
-    $("forgetKey").onclick = async () => { await api(`/api/printers/${editing.id}/forget_host_key`, {}); editing.ssh_host_key = ""; hk.textContent = "Saved host key cleared: the next SSH connection saves the new one."; loadPrinters(); };
+    $("forgetKey").onclick = async () => { await api(`api/printers/${editing.id}/forget_host_key`, {}); editing.ssh_host_key = ""; hk.textContent = "Saved host key cleared: the next SSH connection saves the new one."; loadPrinters(); };
   }
   setStatus($("editErr"), "");
   $("editDlg").showModal();
@@ -610,7 +612,7 @@ $("editForm").addEventListener("submit", async ev => {
   for (const n of ["moonraker_port", "ssh_port"]) if (f.elements[n].value) body[n] = Number(f.elements[n].value);
   for (const n of ["api_key", "ssh_password"]) if (f.elements[n].value) body[n] = f.elements[n].value;
   for (const k of ["kind", "model", "method"]) if (editing[k]) body[k] = editing[k];
-  try { const r = await api("/api/printers", body); $("editDlg").close(); await loadPrinters(); if (r.printer.kind === "moonraker") checkOne(r.printer.id); }
+  try { const r = await api("api/printers", body); $("editDlg").close(); await loadPrinters(); if (r.printer.kind === "moonraker") checkOne(r.printer.id); }
   catch (e) { setStatus($("editErr"), e.message, false); }
 });
 
@@ -622,7 +624,7 @@ async function loadPlan() {
   const body = $("fixBody"); $("fixApply").disabled = true; fixPlan = null;
   body.innerHTML = `<div class="hint">Reading the printer's Moonraker config…</div>`;
   try {
-    const plan = await api(`/api/printers/${fixing.id}/access/plan`, {route: $("fixRoute").value});
+    const plan = await api(`api/printers/${fixing.id}/access/plan`, {route: $("fixRoute").value});
     access[fixing.id] = plan.status; renderPrinters();
     const busyPrinter = plan.status.state === "printing" || plan.status.state === "paused";
     if (plan.restart_only) {
@@ -649,7 +651,7 @@ $("fixApply").onclick = async () => {
   const body = $("fixBody");
   body.insertAdjacentHTML("beforeend", `<div class="hint">Changing it and restarting Moonraker…</div>`);
   try {
-    const r = await api(`/api/printers/${fixing.id}/access/apply`, {route: fixPlan.route, diff: fixPlan.diff});
+    const r = await api(`api/printers/${fixing.id}/access/apply`, {route: fixPlan.route, diff: fixPlan.diff});
     access[fixing.id] = r.status; renderPrinters();
     const left = r.status && r.status.needs ? Object.keys(r.status.needs) : [];
     body.innerHTML = `<div class="msg ${left.length ? "" : "ok"}">` + esc((r.changed ? (r.file ? `Changed ${r.file}` + (r.backup ? ` (backup: ${r.backup})` : "") + "; " : "") + `${r.restart}. ` : "Nothing needed changing. ") +
@@ -677,26 +679,27 @@ async function portCall(path, body, msg) {
   if (path.endsWith("find")) setStatus($(msg), "Trying the USB serial ports…");
   try { Object.assign(rd, await api(path, body)); setStatus($(msg), ""); renderAll(); } catch (e) { setStatus($(msg), e.message, false); }
 }
-$("openBtn").onclick = () => $("portSel").value && portCall("/api/readers", {path: $("portSel").value}, "readerMsg");
-$("closeReader").onclick = () => portCall("/api/readers", {path: ""}, "readerMsg");
-$("findReader").onclick = () => portCall("/api/readers/find", {}, "readerMsg");
-$("scaleOpenBtn").onclick = () => $("scalePortSel").value && portCall("/api/scale/port", {path: $("scalePortSel").value}, "scaleSetMsg");
-$("scaleCloseBtn").onclick = () => portCall("/api/scale/port", {path: ""}, "scaleSetMsg");
+$("openBtn").onclick = () => $("portSel").value && portCall("api/readers", {path: $("portSel").value}, "readerMsg");
+$("closeReader").onclick = () => portCall("api/readers", {path: ""}, "readerMsg");
+$("findReader").onclick = () => portCall("api/readers/find", {}, "readerMsg");
+$("scaleOpenBtn").onclick = () => $("scalePortSel").value && portCall("api/scale/port", {path: $("scalePortSel").value}, "scaleSetMsg");
+$("scaleCloseBtn").onclick = () => portCall("api/scale/port", {path: ""}, "scaleSetMsg");
 $("saveScale").onclick = async () => {
   try {
-    sm = await api("/api/spoolman", {auto_send: $("scaleAuto").value === "1", window: +$("scaleWindow").value, min_weight: +$("scaleMin").value});
+    sm = await api("api/spoolman", {auto_send: $("scaleAuto").value === "1", window: +$("scaleWindow").value, min_weight: +$("scaleMin").value});
     setStatus($("scaleSetMsg"), "Saved", true);
   } catch (e) { setStatus($("scaleSetMsg"), e.message, false); }
 };
 async function loadStatus() {
-  const s = await api("/api/status");
+  const s = await api("api/status");
   $("version").textContent = "LaneTag Link " + s.version;
   $("folder").textContent = s.settings_folder;
   $("origins").value = s.origins.join("\n"); $("subnets").value = s.subnets.join("\n");
+  $("linkIp").value = s.link_ip || ""; $("embeddedHint").hidden = !s.embedded;
 }
 $("saveSettings").onclick = async () => {
   const lines = id => $(id).value.split("\n").map(x => x.trim()).filter(Boolean);
-  try { await api("/api/settings", {origins: lines("origins"), subnets: lines("subnets")}); setStatus($("settingsMsg"), "Saved", true); loadStatus(); }
+  try { await api("api/settings", {origins: lines("origins"), subnets: lines("subnets"), link_ip: $("linkIp").value.trim()}); setStatus($("settingsMsg"), "Saved", true); loadStatus(); }
   catch (e) { setStatus($("settingsMsg"), e.message, false); }
 };
 
@@ -707,7 +710,7 @@ function renderPages(v) {
     `<div class="banner"><b>${esc(r.name)}</b> at <b>${esc(r.origin)}</b> wants to use LaneTag Link. Allow it only if that page shows the code <b>${esc(r.code)}</b> too.
       <div class="actions"><button class="btn primary" data-allow="${esc(r.id)}">Allow</button><button class="btn" data-deny="${esc(r.id)}">Deny</button></div></div>`).join("");
   document.querySelectorAll("[data-allow],[data-deny]").forEach(b => b.onclick = async () => {
-    try { renderPages(await api(`/api/pages/${b.dataset.allow || b.dataset.deny}/answer`, {allow: !!b.dataset.allow})); }
+    try { renderPages(await api(`api/pages/${b.dataset.allow || b.dataset.deny}/answer`, {allow: !!b.dataset.allow})); }
     catch (e) { alert(e.message); loadPages(); }
   });
   const G = v.grants || {};
@@ -719,27 +722,27 @@ function renderPages(v) {
   document.querySelectorAll("[data-grant]").forEach(c => c.onchange = async () => {
     const page = c.dataset.page;
     const grants = [...document.querySelectorAll(`[data-grant][data-page="${page}"]`)].filter(x => x.checked).map(x => x.dataset.grant);
-    try { renderPages(await api(`/api/pages/paired/${page}/grants`, {grants})); setStatus($("pagesMsg"), "Saved", true); }
+    try { renderPages(await api(`api/pages/paired/${page}/grants`, {grants})); setStatus($("pagesMsg"), "Saved", true); }
     catch (e) { setStatus($("pagesMsg"), e.message, false); loadPages(); }
   });
   document.querySelectorAll("[data-unpair]").forEach(b => b.onclick = async () => {
     if (!confirm("Remove this page? It can't use Link until it is paired again.")) return;
-    try { renderPages(await api(`/api/pages/paired/${b.dataset.unpair}/remove`, {})); } catch (e) { setStatus($("pagesMsg"), e.message, false); }
+    try { renderPages(await api(`api/pages/paired/${b.dataset.unpair}/remove`, {})); } catch (e) { setStatus($("pagesMsg"), e.message, false); }
   });
   if (v.allowed && document.activeElement !== $("pages")) $("pages").value = v.allowed.join("\n");
 }
-async function loadPages() { try { renderPages(await api("/api/pages")); } catch (e) {} }
+async function loadPages() { try { renderPages(await api("api/pages")); } catch (e) {} }
 $("savePages").onclick = async () => {
   const lines = $("pages").value.split("\n").map(x => x.trim()).filter(Boolean);
-  try { await api("/api/settings", {pages: lines}); setStatus($("pagesMsg"), "Saved", true); loadPages(); }
+  try { await api("api/settings", {pages: lines}); setStatus($("pagesMsg"), "Saved", true); loadPages(); }
   catch (e) { setStatus($("pagesMsg"), e.message, false); }
 };
 
 // --- live updates -------------------------------------------------------------
 function renderAll() { renderHeader(); renderTarget(); renderScan(); renderSlots(); renderScale(); renderPorts(); }
-async function loadReaders() { Object.assign(rd, await api("/api/readers")); renderAll(); loadSlots(true); }
+async function loadReaders() { Object.assign(rd, await api("api/readers")); renderAll(); loadSlots(true); }
 function listen() {
-  const es = new EventSource("/api/events");
+  const es = new EventSource("api/events");
   es.addEventListener("scan", ev => {
     const s = JSON.parse(ev.data), i = scans.findIndex(x => x.id === s.id);
     if (i >= 0) scans[i] = s; else scans.unshift(s);
@@ -751,7 +754,7 @@ function listen() {
   es.addEventListener("weigh", ev => { rd.weigh = JSON.parse(ev.data); renderScale(); });
   es.onerror = () => { es.close(); setTimeout(() => { loadReaders(); loadScans(); listen(); }, 3000); };
 }
-async function loadScans() { scans = (await api("/api/scans")).scans; renderScan(); renderScale(); }
+async function loadScans() { scans = (await api("api/scans")).scans; renderScan(); renderScale(); }
 setInterval(() => { if (current()) $("scanSub").textContent = `${current().describe} · ${age(current().time)} ago`; }, 5000);
 
 loadStatus();

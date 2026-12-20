@@ -258,3 +258,23 @@ async def test_helix_namespaces(client):
         assert r.status == 403 and len(seen) == 2
     finally:
         await server.close()
+
+
+async def test_embedded_under_another_server(tmp_path):
+    """PrintWarden mounts Link at /lanetag/ and is reached by its own address."""
+    parent = web.Application()
+    parent.add_subapp("/lanetag/", make_app(Store(tmp_path), PORT, open_reader=False, embedded=True))
+    async with TestClient(TestServer(parent)) as c:
+        here = {"Host": "192.168.1.206:8095"}
+        r = await c.get("/lanetag/", headers=here)
+        assert r.status == 200 and "LaneTag Link" in await r.text()
+        r = await c.get("/lanetag/api/status", headers=here)
+        assert r.status == 200 and (await r.json())["product"] == "LaneTag Link"
+        r = await c.post("/lanetag/api/target", headers={**here, "Origin": "http://192.168.1.206:8095"},
+                         json={"printer": "", "slot": 0})
+        assert r.status == 200  # the page this server serves is Link's own page
+        r = await c.post("/lanetag/api/target", headers={**here, "Origin": "https://evil.example"},
+                         json={"printer": "", "slot": 0})
+        assert r.status == 403
+        r = await c.get("/lanetag/api/scans", headers={**here, "Origin": PEG})
+        assert r.status == 401  # Pegboard Online can still pair with it

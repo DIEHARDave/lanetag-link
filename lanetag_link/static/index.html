@@ -163,7 +163,8 @@ fieldset{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;ma
       <div><label for="stHost">Address</label><input id="stHost" placeholder="e.g. 192.168.1.156 or lanetag-a1b2.local"></div>
       <div><label for="stPass">Page password (if it has one)</label><input id="stPass" type="password" autocomplete="off"></div>
     </div>
-    <div class="actions"><button class="btn primary own-tab-only" id="stSave">Add Station</button><button class="btn hidden" id="stCancelEdit">Cancel</button></div>
+    <div class="actions"><button class="btn primary own-tab-only" id="stSave">Add Station</button><button class="btn hidden" id="stCancelEdit">Cancel</button><button class="btn own-tab-only" id="findStations" title="Look on the network for LaneTag Stations (the same search as Find printers)">Find Stations</button></div>
+    <div id="stFound"></div>
     <div class="msg hidden" id="stMsg"></div>
     <div class="hint">A LaneTag Station Wi-Fi on the network shows on the Scan tab here (pick it under Reader): its scans, slots and scale, with all its printer methods. The Station keeps its own printers and settings; change those on its own page.</div>
   </div>

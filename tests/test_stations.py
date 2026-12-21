@@ -154,3 +154,24 @@ async def test_not_a_station(client):
         assert r.status == 409 and "not as a LaneTag Station" in (await r.json())["error"]
     finally:
         await server.close()
+
+
+async def test_the_search_finds_stations(monkeypatch):
+    """Find Stations: a LaneTag Station answers /api/status with its product
+    and name; anything else on that port is left out."""
+    import aiohttp
+    from lanetag_link import discovery
+    app, _ = fake_station()
+    async with TestServer(app) as server, aiohttp.ClientSession() as session:
+        monkeypatch.setattr(discovery, "STATION_PORT", server.port)
+        d = discovery.Discovery(session)
+        await d._identify_station("127.0.0.1")
+        found = [f for f in d.found.values() if f.kind == "station"]
+        assert len(found) == 1 and found[0].name == "lanetag-c3" and "Station Wi-Fi 0.9.0" in found[0].note
+    other = web.Application()
+    other.router.add_get("/api/status", lambda r: web.json_response({"product": "Router", "device": "x"}))
+    async with TestServer(other) as server, aiohttp.ClientSession() as session:
+        monkeypatch.setattr(discovery, "STATION_PORT", server.port)
+        d = discovery.Discovery(session)
+        await d._identify_station("127.0.0.1")
+        assert not d.found

@@ -37,6 +37,7 @@ MOONRAKER_PORT = 7125
 CREALITY_PORT = 9999
 ANYCUBIC_PORT = 18910
 SPOOLMAN_PORT = 7912
+STATION_PORT = 80        # a LaneTag Station Wi-Fi's page and API
 
 PARALLEL = 64
 CONNECT_TIMEOUT = 0.6
@@ -177,7 +178,7 @@ class Discovery:
         self._task = asyncio.create_task(self._search(nets))
 
     def _add(self, f: Found) -> None:
-        key = (f.host, f.kind == "spoolman")
+        key = (f.host, f.kind if f.kind in ("spoolman", "station") else "printer")
         old = self.found.get(key)
         if old is None or f.rank > old.rank:
             if old is not None and not f.serial:
@@ -388,6 +389,19 @@ class Discovery:
         self._add(Found(host=host, rank=3, kind="spoolman", model="spoolman", method="spoolman", name="Spoolman",
                         note=f"Spoolman {info['version']}"))
 
+    async def _identify_station(self, host: str) -> None:
+        """A LaneTag Station Wi-Fi: GET /api/status names it. One with a page
+        password only says 401 (as many other devices do): add those by hand."""
+        info = await self._get_json(f"http://{host}:{STATION_PORT}/api/status")
+        if not isinstance(info, dict) or not str(info.get("product") or "").startswith("LaneTag") \
+                or not info.get("device"):
+            return
+        note = " ".join(str(x) for x in (info.get("product"), info.get("version")) if x)
+        if info.get("board"):
+            note += f" · {info['board']}"
+        self._add(Found(host=host, rank=3, kind="station", model="station", method="station",
+                        name=str(info["device"]), note=note))
+
     # --- the search ---
 
     async def _search(self, nets: List[ipaddress.IPv4Network]) -> None:
@@ -406,7 +420,8 @@ class Discovery:
             self.progress = 75
             cr = await self._sweep(alive, CREALITY_PORT, RETRY_TIMEOUT, 75, 82, socks)
             ac = await self._sweep(alive, ANYCUBIC_PORT, RETRY_TIMEOUT, 82, 89, socks)
-            sp = await self._sweep(alive, SPOOLMAN_PORT, RETRY_TIMEOUT, 89, 95, socks)
+            sp = await self._sweep(alive, SPOOLMAN_PORT, RETRY_TIMEOUT, 89, 93, socks)
+            ws = await self._sweep(alive, STATION_PORT, RETRY_TIMEOUT, 93, 96, socks)
             jobs = []
             for h in alive:
                 if cr[h] == "open":
@@ -415,6 +430,8 @@ class Discovery:
                     jobs.append(self._identify_anycubic(h))
                 if sp[h] == "open":
                     jobs.append(self._identify_spoolman(h))
+                if ws[h] == "open":
+                    jobs.append(self._identify_station(h))
             await asyncio.gather(*jobs)
             while loop.time() - started < LISTEN_MIN:
                 self._poll_udp(socks)

@@ -547,7 +547,8 @@ async function removePrinter(p) {
 
 let found = [];
 function renderFound(d) {
-  found = d.found || [];
+  renderStationsFound(d);
+  found = (d.found || []).filter(f => f.kind !== "station");
   const where = (d.subnets || []).join(", ") || "the network";
   const head = d.running ? `Searching ${esc(where)}… ${d.progress}%` : d.error ? esc(d.error) :
     !d.subnets || !d.subnets.length ? "" : found.length ? `Found on ${esc(where)}:` :
@@ -568,10 +569,39 @@ function renderFound(d) {
   });
   document.querySelectorAll("[data-sm]").forEach(b => b.onclick = () => { $("spoolmanUrl").value = found[+b.dataset.sm].host + ":7912"; saveSpoolman(); });
 }
+// Stations the search found: in the Stations section, each with Add Station.
+// A Station with a page password doesn't say what it is: add it by its address.
+let stShown = false;
+function renderStationsFound(d) {
+  if (!stShown) return;
+  const list = (d.found || []).filter(f => f.kind === "station");
+  const have = new Set((STATIONS || []).map(x => String(x.host).toLowerCase()));
+  const head = d.running ? `Looking for Stations… ${d.progress}%` : d.error ? esc(d.error) : list.length ? "Found:" :
+    "No Stations found. One with a page password, or asleep, doesn't show up: add it by its address above.";
+  $("stFound").innerHTML = `<div class="hint">${head}</div>` + list.map((f) => {
+    const added = have.has(f.host.toLowerCase());
+    return `<div class="found"><div><b>${esc(f.name)}</b><span class="muted">${esc(f.note)} · ${esc(f.host)}</span></div>${added ? '<span class="muted">added</span>' : `<button class="btn own-tab-only" data-st-add="${esc(f.host)}">Add Station</button>`}</div>`;
+  }).join("");
+  document.querySelectorAll("[data-st-add]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    setStatus($("stMsg"), "Asking the Station…");
+    try {
+      const r = await api("api/stations", {name: "", host: b.dataset.stAdd, password: ""});
+      setStatus($("stMsg"), `${r.station.name}: ${r.status.product || "LaneTag Station"} ${r.status.version || ""}, ${r.status.printers.length} printer(s)`, true);
+      await loadStations(); renderStationsFound(d);
+      if (SRC === "local" && !READERS) chooseSource(r.station.id);
+    } catch (e) { b.disabled = false; setStatus($("stMsg"), e.message, false); }
+  });
+}
+$("findStations").onclick = async () => {
+  stShown = true;
+  try { renderFound(await api("api/discover", {})); clearTimeout(polling); pollFind(); } catch (e) { setStatus($("stMsg"), e.message, false); }
+};
 let polling = null;
 async function pollFind() {
   const d = await api("api/discover"); renderFound(d);
   $("findPrinters").disabled = !!d.running;
+  $("findStations").disabled = !!d.running;
   if (d.running) polling = setTimeout(pollFind, 800);
 }
 $("findPrinters").onclick = async () => {

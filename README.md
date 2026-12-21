@@ -78,7 +78,7 @@ The Workshop tools (PrintWarden Lite, Printer Plugins Manager, HelixScreen
 Layout Editor, Spool Rack) use Link when the browser can't reach a printer
 (its `cors_domains` doesn't list the page): reads are tried again through
 Link; changes go through Link only for printers known to need it, never as
-a second try. The same for Spoolman (the one in Pegboard's Printers…, which
+a second try. The same for Spoolman (the one in Pegboard's Settings…, which
 Pegboard shares with Link): reads through Link always, changes to spools and
 filaments with the **Change spools and filaments in Spoolman** box.
 
@@ -119,8 +119,10 @@ Link's own.
 ## LaneTag Stations
 
 Link can be the page for a LaneTag Station Wi-Fi on the network: add it
-under **Printers > LaneTag Stations** (its address, and its page password if
-it has one), then pick it under **Reader** on the Scan tab. The Scan tab then
+under **Printers > LaneTag Stations** (**Find Stations** looks for them on
+the network; a Station with a page password doesn't say what it is, so add
+that one by its address and password), then pick it under **Reader** on the
+Scan tab. The Scan tab then
 shows the Station's last scan, its printers, slots and scale, and its buttons
 work on the Station, with all the Station's printer methods (Bambu, Creality
 CFS, Anycubic ACE, Qidi, Flashforge stock...). The Station keeps its own
@@ -137,7 +139,7 @@ no reader settings. The default inside PrintWarden.
 
 An Android phone can read and write spool tags for Link, through
 [Pegboard Online](https://projects.die-hard.net/tools/pegboard/)'s
-**LaneTag** tab in Chrome. Connect Pegboard to Link (Printers… > LaneTag
+**LaneTag** tab in Chrome. Connect Pegboard to Link (Settings… > LaneTag
 Link > Connect), open the LaneTag tab on the phone, and a **This phone's NFC**
 bar sits above Link's page:
 

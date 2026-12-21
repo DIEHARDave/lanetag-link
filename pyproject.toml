@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lanetag-link"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "LaneTag Link: LaneTag Station on a PC, NAS or container, and printer access for PrintWarden"
 readme = "README.md"
 license = "GPL-3.0-only"

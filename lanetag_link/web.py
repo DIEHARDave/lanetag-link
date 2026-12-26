@@ -40,7 +40,7 @@ PROXY_PATHS = {
     "server/database/item", "server/webcams/list", "server/gcode_store", "server/files/list",
     "server/files/directory", "server/files/metadata", "server/history/list", "server/spoolman/spool_id",
     "machine/update/status", "machine/system_info", "server/config", "server/files/roots",
-    "server/paxx_settings/list", "server/paxx_settings/updates", "server/flsun_plugins/list",
+    "server/paxx_settings/list", "server/paxx_settings/updates", "server/deltakit/list", "server/flsun_plugins/list",
 }
 # Reads of files in the printer's config folder (HelixScreen settings, plugin
 # configs): the same any device on the printer's network can read from

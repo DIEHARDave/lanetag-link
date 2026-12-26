@@ -73,7 +73,7 @@ WRITE_RULES = [
     ("POST", r"(server/restart|printer/restart|printer/firmware_restart)", "system"),
     ("POST", r"machine/services/(start|stop|restart)", "system"),
     ("POST", r"machine/update/(upgrade|refresh|recover|rollback)", "system"),
-    ("POST", r"server/(paxx_settings|flsun_plugins)/[a-z_]+", "system"),
+    ("POST", r"server/(paxx_settings|deltakit|flsun_plugins)/[a-z_]+", "system"),
 ]
 
 

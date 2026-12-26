@@ -206,8 +206,10 @@ Every Station method, ported from the Station's C++ (`src/printers.cpp`,
 
 The C++ is the reference. Port each method with its tests, and check it on
 the matching test printer before marking it done. Some methods can only be
-checked if someone with that printer helps (Bambu, Creality, Qidi,
-Anycubic); mark them "needs testing" as the Station README does.
+checked if someone with that printer helps (Creality, Qidi, Anycubic);
+mark them "needs testing" as the Station README does. The Station's Bambu
+method is tested on a real printer; Link's own port of it still needs its
+own run.
 
 ## Discovery
 

@@ -74,6 +74,7 @@ WRITE_RULES = [
     ("POST", r"machine/services/(start|stop|restart)", "system"),
     ("POST", r"machine/update/(upgrade|refresh|recover|rollback)", "system"),
     ("POST", r"server/(paxx_settings|deltakit|flsun_plugins)/[a-z_]+", "system"),
+    ("POST", r"server/hydrakit/set", "system"),  # HydraKit (Sovol M1D): a plugin on or off
 ]
 
 

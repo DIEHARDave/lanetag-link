@@ -348,3 +348,33 @@ async def test_spoolman_through_link(client):
         assert r.status in (403, 404)
     finally:
         await server.close()
+
+
+async def test_hydrakit_list_and_set(client):
+    """HydraKit on the Sovol M1D: its list is a read, switching a plugin needs
+    the "system" grant, and nothing else of its API is passed on."""
+    seen = []
+
+    async def moonraker(request):
+        seen.append((request.method, request.path, await request.json() if request.can_read_body else None))
+        return web.json_response({"result": {"plugins": [], "ready": True}})
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", moonraker)
+    async with TestServer(app) as mr:
+        p = await add_printer(client, mr.port)
+        _, got = await pair(client)
+        auth = {**FROM_PEG, "Authorization": "Bearer " + got["token"]}
+        via = f"/api/via/127.0.0.1/{mr.port}/"
+        r = await client.get(via + "server/hydrakit/list", headers=auth)
+        assert r.status == 200 and (await r.json())["result"]["ready"] is True
+        body = {"name": "fluidd", "enabled": True}
+        assert (await client.post(via + "server/hydrakit/set", headers=auth, json=body)).status == 403
+        pages = (await (await client.get("/api/pages", headers=HOST)).json())["paired"]
+        r = await client.post(f"/api/pages/paired/{pages[0]['id']}/grants", headers=HOST, json={"grants": ["system"]})
+        assert r.status == 200
+        assert (await client.post(via + "server/hydrakit/set", headers=auth, json=body)).status == 200
+        assert seen[-1] == ("POST", "/server/hydrakit/set", body)
+        n = len(seen)
+        assert (await client.post(via + "server/hydrakit/other", headers=auth, json={})).status == 403
+        assert (await client.get(via + "server/hydrakit/status", headers=auth)).status == 403
+        assert len(seen) == n and p["host"] == "127.0.0.1"

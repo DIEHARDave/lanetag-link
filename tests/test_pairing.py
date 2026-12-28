@@ -374,7 +374,12 @@ async def test_hydrakit_list_and_set(client):
         assert r.status == 200
         assert (await client.post(via + "server/hydrakit/set", headers=auth, json=body)).status == 200
         assert seen[-1] == ("POST", "/server/hydrakit/set", body)
+        # Moonraker 0.9 there updates a plugin with "client", not "upgrade"
+        body = {"name": "lanetag-klipper"}
+        assert (await client.post(via + "machine/update/client", headers=auth, json=body)).status == 200
+        assert seen[-1] == ("POST", "/machine/update/client", body)
         n = len(seen)
+        assert (await client.post(via + "machine/update/full", headers=auth, json={})).status == 403
         assert (await client.post(via + "server/hydrakit/other", headers=auth, json={})).status == 403
         assert (await client.get(via + "server/hydrakit/status", headers=auth)).status == 403
         assert len(seen) == n and p["host"] == "127.0.0.1"

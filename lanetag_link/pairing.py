@@ -72,7 +72,8 @@ WRITE_RULES = [
     ("POST", r"server/lanetag/scale", "printer"),
     ("POST", r"(server/restart|printer/restart|printer/firmware_restart)", "system"),
     ("POST", r"machine/services/(start|stop|restart)", "system"),
-    ("POST", r"machine/update/(upgrade|refresh|recover|rollback)", "system"),
+    # "client": Moonraker 0.9's name for "upgrade" (the Sovol M1D)
+    ("POST", r"machine/update/(upgrade|client|refresh|recover|rollback)", "system"),
     ("POST", r"server/(paxx_settings|deltakit|flsun_plugins)/[a-z_]+", "system"),
     ("POST", r"server/hydrakit/set", "system"),  # HydraKit (Sovol M1D): a plugin on or off
 ]

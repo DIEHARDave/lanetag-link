@@ -137,11 +137,15 @@ no reader settings. The default inside PrintWarden.
 
 ## An Android phone as the reader (Pegboard)
 
-An Android phone can read and write spool tags for Link, through
-[Pegboard Online](https://projects.die-hard.net/tools/pegboard/)'s
-**LaneTag** tab in Chrome. Connect Pegboard to Link (Settings… > LaneTag
-Link > Connect), open the LaneTag tab on the phone, and a **This phone's NFC**
-bar sits above Link's page:
+An Android phone doesn't need Link. In Chrome,
+[Pegboard](https://projects.die-hard.net/tools/pegboard/#lanetag)'s
+**LaneTag** tab reads and writes spool tags with the phone's own NFC and
+talks to the printers (LaneTag for Klipper) and Spoolman itself.
+
+With Link running, the phone can also be a reader for it, so its scans show
+on Link's page with the others. Connect Pegboard to Link (LaneTag tab > **Use
+LaneTag Link instead**, then Connect), and a bar sits above Link's page
+(**Without Link** goes back):
 
 - **Scan tags:** hold a spool's tag to the back of the phone. Pegboard hands
   it to Link, which decodes it and sends it on like a USB reader's scan: to
@@ -151,11 +155,9 @@ bar sits above Link's page:
   Klipper writes (the short form on a small NTAG213, which may leave the
   spool ID out; Pegboard says what it left out).
 
-<img src="docs/phone-nfc.png" alt="Pegboard Online on a phone: This phone's NFC bar with Scan tags and Write a spool above LaneTag Link's page" width="300">
-
-It needs Chrome on Android and an https page, which is why it is Pegboard
-Online's tab and not Link's own page (http), and not the full Pegboard on a
-PrintWarden server (http). The phone reads the tag's NFC records and serial
+It needs Chrome on Android and an https page, which is why it is Pegboard's
+tab on projects.die-hard.net and not Link's own page or a PrintWarden
+server's (both http). The phone reads the tag's NFC records and serial
 number: OpenSpool, OpenPrintTag, Spoolman links and other NDEF tags decode
 fully; MIFARE Classic tags (Bambu, Creality, ...) give only their serial
 number, which finds a spool whose `card_uids` list it. iPhones can't do this
